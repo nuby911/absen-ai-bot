@@ -107,7 +107,7 @@ void main() {
         await tester.tap(find.text('4'));
         await tester.pump();
 
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
         expect(verifiedPin, '1234');
@@ -133,10 +133,10 @@ void main() {
         }
         await tester.pump();
 
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('PIN Kiosk salah'), findsOneWidget);
+        expect(find.textContaining('PIN Guru salah'), findsOneWidget);
       },
     );
 
@@ -168,7 +168,7 @@ void main() {
         await tester.tap(find.text('5'));
         await tester.pump();
 
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
         expect(submittedPins, ['1245']);
 
@@ -177,7 +177,7 @@ void main() {
         await tester.pump();
 
         // Tombol konfirmasi tidak memanggil onVerify saat digit kosong
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pump();
         expect(submittedPins, ['1245']);
 
@@ -186,7 +186,7 @@ void main() {
         }
         await tester.pump();
 
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
         expect(submittedPins, ['1245', '5678']);
       },
@@ -216,17 +216,17 @@ void main() {
           await tester.tap(find.text(digit));
         }
         await tester.pump();
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('PIN Kiosk salah'), findsOneWidget);
+        expect(find.textContaining('PIN Guru salah'), findsOneWidget);
 
         // Langsung ketik 1234 tanpa menekan C atau ⌫
         for (final digit in ['1', '2', '3', '4']) {
           await tester.tap(find.text(digit));
         }
         await tester.pump();
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
         expect(submittedPins, ['9999', '1234']);
@@ -258,11 +258,11 @@ void main() {
           await tester.tap(find.text(digit));
         }
         await tester.pump();
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('PIN Kiosk belum diatur'), findsOneWidget);
-        expect(find.textContaining('PIN Kiosk salah'), findsNothing);
+        expect(find.textContaining('PIN Guru belum diatur'), findsOneWidget);
+        expect(find.textContaining('PIN Guru salah'), findsNothing);
       },
     );
   });
@@ -322,28 +322,28 @@ void main() {
         unawaited(rootNav.maybePop());
         await tester.pumpAndSettle();
 
-        expect(find.text('Masukkan PIN Kiosk Guru'), findsOneWidget);
+        expect(find.text('Masukkan PIN Guru'), findsOneWidget);
         expect(find.byType(KioskScannerScreen), findsOneWidget);
 
         // Batal dari modal PIN kembali ke Mode Kiosk, lalu buka ulang via tombol 🔒 PIN
         await tester.tap(find.text('Batal — Kembali ke Pemindaian Wajah'));
         await tester.pumpAndSettle();
-        expect(find.text('Masukkan PIN Kiosk Guru'), findsNothing);
+        expect(find.text('Masukkan PIN Guru'), findsNothing);
         expect(find.byType(KioskScannerScreen), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('kiosk_pin_button')));
         await tester.pumpAndSettle();
-        expect(find.text('Masukkan PIN Kiosk Guru'), findsOneWidget);
+        expect(find.text('Masukkan PIN Guru'), findsOneWidget);
 
         // Masukkan PIN salah -> tetap di Mode Kiosk + error
         for (final digit in ['0', '0', '0', '0']) {
           await tester.tap(find.text(digit));
         }
         await tester.pump();
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('PIN Kiosk salah'), findsOneWidget);
+        expect(find.textContaining('PIN Guru salah'), findsOneWidget);
         expect(find.byType(KioskScannerScreen), findsOneWidget);
 
         // Bersihkan lalu masukkan PIN benar 1234 -> keluar ke halaman sebelumnya
@@ -352,7 +352,7 @@ void main() {
           await tester.tap(find.text(digit));
         }
         await tester.pump();
-        await tester.tap(find.text('Buka Kunci & Keluar Kiosk'));
+        await tester.tap(find.text('Buka Kunci & Keluar'));
         await tester.pumpAndSettle();
 
         expect(find.byType(KioskScannerScreen), findsNothing);

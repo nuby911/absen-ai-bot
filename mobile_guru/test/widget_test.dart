@@ -59,9 +59,9 @@ void main() {
     await tester.pumpWidget(SmartSchoolGuruApp(apiClient: apiClient));
     await tester.pumpAndSettle();
 
-    expect(find.text('SmartSchool AI'), findsOneWidget);
+    expect(find.text('Absensi Guru'), findsOneWidget);
     expect(find.text('Masuk ke Beranda Guru'), findsOneWidget);
-    expect(find.text('Politeknik Negeri Lampung • SmartSchool AI'), findsOneWidget);
+    expect(find.text('Sistem Presensi Sekolah'), findsOneWidget);
   });
 
   testWidgets('HomeScreen parses dashboard JSON and displays KPIs and session badges', (
@@ -241,7 +241,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Mulai Mode Kiosk Scan Wajah →'), findsOneWidget);
+    expect(find.text('Mulai Scan Wajah →'), findsOneWidget);
     expect(find.text('Rubby Ibnu Anantara'), findsOneWidget);
     expect(find.text('WA Ortu ✓'), findsOneWidget);
     expect(find.text('Input Manual (PIN)'), findsOneWidget);
@@ -471,12 +471,12 @@ void main() {
       await tester.pumpWidget(SmartSchoolGuruApp(apiClient: apiClient));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Isi Akun Demo Ibu Sari'));
+      await tester.tap(find.text('Isi Akun Contoh'));
       await tester.pump();
       // Demo autofill sengaja tidak mengisi PIN; guru mengisi PIN untuk login pertama
       final pinField = find.widgetWithText(
         TextFormField,
-        'PIN Kiosk 4–6 Digit (Opsional)',
+        'PIN Guru 4–6 Digit (Opsional)',
       );
       await tester.enterText(pinField, '1234');
       await tester.pump();
@@ -628,13 +628,13 @@ void main() {
       await tester.pumpWidget(SmartSchoolGuruApp(apiClient: apiClient));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Isi Akun Demo Ibu Sari'));
+      await tester.tap(find.text('Isi Akun Contoh'));
       await tester.pump();
 
       // Pastikan demo autofill tidak mengisi PIN, lalu isi PIN secara manual untuk menguji guard
       final pinFieldFinder = find.widgetWithText(
         TextFormField,
-        'PIN Kiosk 4–6 Digit (Opsional)',
+        'PIN Guru 4–6 Digit (Opsional)',
       );
       expect(tester.widget<TextFormField>(pinFieldFinder).controller!.text, isEmpty);
       await tester.enterText(pinFieldFinder, '9876');
@@ -727,11 +727,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Mulai Mode Kiosk Scan Wajah →'));
+      await tester.tap(find.text('Mulai Scan Wajah →'));
       await tester.pumpAndSettle();
 
       expect(kioskLaunched, isFalse);
-      expect(find.text('Atur PIN Kiosk Terlebih Dahulu'), findsOneWidget);
+      expect(find.text('Atur PIN Guru Terlebih Dahulu'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const Key('setup_kiosk_pin_field')),
@@ -977,7 +977,7 @@ void main() {
         find.byKey(const Key('profile_confirm_pin_field')),
         '5678',
       );
-      await tester.tap(find.text('Perbarui PIN Kiosk'));
+      await tester.tap(find.text('Perbarui PIN Guru'));
       await tester.pumpAndSettle();
 
       expect(sentPayload, {'pin': '5678', 'current_pin': '1234'});

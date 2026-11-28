@@ -382,7 +382,7 @@ export default function EvaluationPage() {
       const res = await updateFaceThreshold(Number(thresholdDraft.toFixed(2)));
       setThresholdDraft(res.threshold);
       setSuccessMsg(
-        `Threshold Cosine Similarity berhasil diperbarui menjadi ${res.threshold.toFixed(2)} untuk pemindaian Kiosk berikutnya.`
+        `Tingkat ketelitian wajah berhasil diperbarui menjadi ${res.threshold.toFixed(2)} untuk pemindaian berikutnya.`
       );
       await loadMetrics(recapDate);
     } catch (err) {

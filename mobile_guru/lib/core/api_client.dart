@@ -349,7 +349,7 @@ class ApiClient {
     if (!result.hasKioskPin) {
       throw const ApiException(
         statusCode: 403,
-        message: 'PIN Kiosk belum diatur. Silakan atur PIN Kiosk terlebih dahulu.',
+        message: 'PIN Guru belum diatur. Silakan atur PIN Guru terlebih dahulu.',
       );
     }
     return result.valid;

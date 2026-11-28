@@ -663,7 +663,7 @@ export function StudentFormModal({
             onChange={(e) => setIsActive(e.target.checked)}
             className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
           />
-          <span>Siswa aktif mengikuti Kiosk Face Recognition</span>
+          <span>Siswa aktif mengikuti absensi wajah</span>
         </label>
 
         <div className="flex justify-end gap-2.5 pt-2">
@@ -907,7 +907,7 @@ export function TeacherFormModal({
 
     const trimmedPin = kioskPin.trim();
     if (!resetKioskPin && trimmedPin && !/^\d{4,6}$/.test(trimmedPin)) {
-      setError("PIN Kiosk harus terdiri dari 4 hingga 6 digit angka.");
+      setError("PIN Guru harus terdiri dari 4 hingga 6 digit angka.");
       return;
     }
 
@@ -955,7 +955,7 @@ export function TeacherFormModal({
       onClose={onClose}
       preventClose={submitting}
       title={editing ? "Edit Akun Guru" : "Tambah Guru Baru"}
-      subtitle="Akun guru digunakan untuk login aplikasi Mobile Guru, Kiosk Presensi, dan verifikasi izin."
+      subtitle="Akun guru digunakan untuk login aplikasi guru, scan absensi wajah, dan verifikasi izin."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error ? (
@@ -1068,7 +1068,7 @@ export function TeacherFormModal({
               htmlFor="teacher-kiosk-pin"
               className="text-xs font-bold text-[#0F172A]"
             >
-              {editing ? "Pengaturan PIN Kiosk" : "PIN Kiosk Awal (Opsional)"}
+              {editing ? "Pengaturan PIN Guru" : "PIN Guru Awal (Opsional)"}
             </label>
             {editing ? (
               <StatusBadge tone={editing.has_kiosk_pin ? "success" : "warning"}>
@@ -1106,7 +1106,7 @@ export function TeacherFormModal({
                 className="h-4 w-4 rounded border-slate-300 text-[#EF4444] focus:ring-[#EF4444]"
               />
               <span>
-                Reset / hapus PIN Kiosk (guru harus mengatur ulang PIN di aplikasi)
+                Reset / hapus PIN Guru (guru harus mengatur ulang PIN di aplikasi)
               </span>
             </label>
           ) : null}

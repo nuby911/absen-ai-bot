@@ -507,7 +507,7 @@ class _HomeScreenState extends State<HomeScreen> {
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                'PIN Kiosk belum diatur. Ketuk untuk mengatur PIN 4–6 digit sebelum menggunakan Mode Kiosk.',
+                'PIN Guru belum diatur. Ketuk untuk mengatur PIN 4–6 digit sebelum memulai pemindaian wajah.',
                 style: TextStyle(
                   fontSize: 12.5,
                   color: AppColors.textPrimary,
@@ -1363,13 +1363,13 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
 
     if (widget.user.hasKioskPin && !RegExp(r'^\d{4,6}$').hasMatch(currentPin)) {
       _showErrorSnackBar(
-        'PIN Kiosk lama wajib diisi (4 hingga 6 digit angka).',
+        'PIN Guru lama wajib diisi (4 hingga 6 digit angka).',
       );
       return;
     }
 
     if (!RegExp(r'^\d{4,6}$').hasMatch(pin)) {
-      _showErrorSnackBar('PIN Kiosk baru harus terdiri dari 4 hingga 6 digit angka.');
+      _showErrorSnackBar('PIN Guru baru harus terdiri dari 4 hingga 6 digit angka.');
       return;
     }
 
@@ -1392,7 +1392,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
       FocusScope.of(context).unfocus();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('PIN Kiosk berhasil disimpan.'),
+          content: Text('PIN Guru berhasil disimpan.'),
           backgroundColor: AppColors.success,
         ),
       );
@@ -1401,7 +1401,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
       _showErrorSnackBar(exc.message);
     } catch (exc) {
       if (!mounted) return;
-      _showErrorSnackBar('Gagal menyimpan PIN Kiosk: $exc');
+      _showErrorSnackBar('Gagal menyimpan PIN Guru: $exc');
     } finally {
       if (mounted) {
         setState(() => _savingPin = false);
@@ -1441,7 +1441,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Profil Guru & PIN Kiosk')),
+      appBar: AppBar(title: const Text('Profil Guru & PIN')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -1518,7 +1518,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text(
-                      'Keamanan PIN Kiosk',
+                      'Keamanan PIN Guru',
                       style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
                     ),
                     Container(
@@ -1544,7 +1544,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'PIN ini digunakan untuk membuka kunci saat keluar dari Mode Kiosk dan menyetujui absensi manual.',
+                  'PIN ini digunakan untuk mengunci layar pemindaian wajah dan menyetujui absensi manual.',
                   style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 14),
@@ -1558,8 +1558,8 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
-                      labelText: 'PIN Kiosk Lama',
-                      hintText: 'Masukkan PIN Kiosk saat ini',
+                      labelText: 'PIN Guru Lama',
+                      hintText: 'Masukkan PIN Guru saat ini',
                       counterText: '',
                       prefixIcon: const Icon(Icons.lock_outline_rounded),
                       suffixIcon: IconButton(
@@ -1588,7 +1588,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
-                    labelText: 'PIN Kiosk Baru (4–6 Digit)',
+                    labelText: 'PIN Guru Baru (4–6 Digit)',
                     hintText: 'Contoh: 1234',
                     counterText: '',
                     prefixIcon: const Icon(Icons.lock_reset_outlined),
@@ -1616,7 +1616,7 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                   onSubmitted: (_) => _savingPin ? null : _savePin(),
                   decoration: InputDecoration(
                     labelText: 'Konfirmasi PIN Baru',
-                    hintText: 'Ulangi PIN Kiosk baru',
+                    hintText: 'Ulangi PIN Guru baru',
                     counterText: '',
                     prefixIcon: const Icon(Icons.verified_user_outlined),
                     suffixIcon: IconButton(
@@ -1647,8 +1647,8 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
                           ),
                         )
                       : Text(widget.user.hasKioskPin
-                          ? 'Perbarui PIN Kiosk'
-                          : 'Simpan PIN Kiosk'),
+                          ? 'Perbarui PIN Guru'
+                          : 'Simpan PIN Guru'),
                 ),
               ],
             ),

@@ -146,9 +146,9 @@ export default function LoginPage() {
             <ShieldCheck className="h-6 w-6 text-white" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-lg font-bold tracking-tight">SmartSchool AI</p>
+            <p className="text-lg font-bold tracking-tight">Absensi Sekolah</p>
             <p className="text-xs font-medium text-slate-400">
-              Admin Panel • Politeknik Negeri Lampung
+              Panel Admin Sekolah
             </p>
           </div>
         </div>
@@ -159,7 +159,7 @@ export default function LoginPage() {
             <span>Absensi Wajah & Bot WhatsApp Sekolah</span>
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl leading-tight">
-            Panel Admin Absensi Sekolah Cerdas
+            Panel Admin Absensi Sekolah
           </h1>
           <p className="max-w-md text-sm leading-relaxed text-slate-300">
             Kelola data siswa, kontak WhatsApp orang tua, jadwal kelas, foto
@@ -170,9 +170,9 @@ export default function LoginPage() {
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
               <p className="text-xs font-medium text-slate-400">Absensi Wajah</p>
               <p className="mt-1 text-sm font-bold text-white">
-                Kamera Kiosk Guru
+                Kamera Guru
               </p>
-              <p className="text-[11px] text-emerald-400">Anti-Foto & Cepat</p>
+              <p className="text-[11px] text-emerald-400">Cepat & Akurat</p>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
               <p className="text-xs font-medium text-slate-400">
@@ -189,8 +189,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-xs text-slate-500">
-          © 2026 SmartSchool Attendance System • Akses terbatas khusus Admin
-          Sekolah
+          © 2026 Sistem Absensi Sekolah
         </p>
       </div>
 
@@ -307,7 +306,7 @@ export default function LoginPage() {
                       className="h-3.5 w-3.5 text-[#1D4ED8]"
                       aria-hidden="true"
                     />
-                    <span>Akun Demo Seeder</span>
+                    <span>Akun Uji Coba</span>
                   </p>
                   <p className="font-mono text-xs text-slate-600">
                     admin@sekolah.sch.id / admin123

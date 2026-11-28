@@ -707,7 +707,7 @@ function FaceDatasetContent() {
                             }
                           >
                             {faces.length >= 3
-                              ? `${faces.length}/5 Foto ✓ Siap Kiosk`
+                              ? `${faces.length}/5 Foto ✓ Siap Absen`
                               : faces.length > 0
                                 ? `${faces.length}/5 Foto (Disarankan ≥3)`
                                 : "0/5 Belum Terdaftar"}

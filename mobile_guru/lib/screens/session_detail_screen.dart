@@ -187,7 +187,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
       context,
       title: 'Konfirmasi Absen Manual',
       subtitle:
-          'Masukkan PIN Kiosk Guru untuk mencatat status "${AppFormatters.attendanceStatusLabel(selection.status)}" bagi ${selection.studentName}.',
+          'Masukkan PIN Guru untuk mencatat status "${AppFormatters.attendanceStatusLabel(selection.status)}" bagi ${selection.studentName}.',
       confirmLabel: 'Konfirmasi Absen Manual',
     );
     if (pin == null || pin.isEmpty || !mounted) return;
@@ -229,14 +229,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final String dialogContent;
     if (isGateOut) {
       dialogContent =
-          'Menutup sesi Gerbang Pulang akan menghentikan pemindaian Kiosk. Siswa yang tidak memindai pulang tidak akan ditandai ALFA.';
+          'Menutup sesi Gerbang Pulang akan menghentikan pemindaian wajah. Siswa yang tidak memindai pulang tidak akan ditandai ALFA.';
     } else if (isGeneralGate) {
       dialogContent = unrecorded > 0
-          ? 'Masih ada $unrecorded siswa aktif di seluruh sekolah yang belum tercatat. Menutup sesi Gerbang Umum akan otomatis menandai mereka sebagai ALFA (kecuali yang memiliki izin disetujui) dan menghentikan scan Kiosk.'
+          ? 'Masih ada $unrecorded siswa aktif di seluruh sekolah yang belum tercatat. Menutup sesi Gerbang Umum akan otomatis menandai mereka sebagai ALFA (kecuali yang memiliki izin disetujui) dan menghentikan pemindaian wajah.'
           : 'Semua siswa aktif telah tercatat. Menutup sesi akan mengunci presensi Gerbang Umum ini.';
     } else {
       dialogContent = unrecorded > 0
-          ? 'Masih ada $unrecorded siswa yang belum tercatat. Menutup sesi akan otomatis menandai mereka sebagai ALFA dan menghentikan scan Kiosk.'
+          ? 'Masih ada $unrecorded siswa yang belum tercatat. Menutup sesi akan otomatis menandai mereka sebagai ALFA dan menghentikan pemindaian wajah.'
           : 'Semua siswa telah tercatat. Menutup sesi akan mengunci presensi kelas ini.';
     }
 
@@ -515,7 +515,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         onPressed: detail.isOpen ? _launchKioskMode : null,
         icon: const Icon(Icons.face_retouching_natural_rounded, size: 22),
         label: const Text(
-          'Mulai Mode Kiosk Scan Wajah →',
+          'Mulai Scan Wajah →',
           style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
         ),
       ),

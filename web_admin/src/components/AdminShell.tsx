@@ -37,7 +37,7 @@ interface AdminHeaderStore {
 }
 
 const DEFAULT_HEADER: AdminHeaderConfig = {
-  title: "SmartSchool AI",
+  title: "Absensi Sekolah",
   subtitle: "Panel Administrasi Sekolah",
 };
 
@@ -263,7 +263,7 @@ export function AdminShell({ children }: AdminShellProps) {
               Memverifikasi Sesi Admin
             </h2>
             <p className="text-sm text-slate-500">
-              Menyiapkan panel kontrol SmartSchool AI...
+              Menyiapkan dashboard admin...
             </p>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">

@@ -400,8 +400,8 @@ export function WebcamCaptureModal({
               Foto Wajah Lengkap ({maxFaces}/{maxFaces} Foto)
             </p>
             <p className="text-xs text-emerald-800">
-              Seluruh 5 sampel foto wajah untuk <strong>{studentName}</strong>{" "}
-              telah tersimpan dan siap digunakan pada Kiosk Presensi.
+              Seluruh 5 foto wajah untuk <strong>{studentName}</strong>{" "}
+              telah tersimpan dan siap digunakan untuk absensi wajah.
             </p>
           </div>
         ) : cameraState === "error" && !capturedPreviewUrl ? (

@@ -105,10 +105,10 @@ export function Sidebar({
           </div>
           <div className="min-w-0">
             <p className="truncate text-base font-bold tracking-tight text-white">
-              SmartSchool AI
+              Absensi Sekolah
             </p>
             <p className="truncate text-xs font-medium text-slate-400">
-              Admin Panel • Polinela
+              Panel Admin
             </p>
           </div>
         </Link>

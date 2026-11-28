@@ -189,7 +189,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Politeknik Negeri Lampung • SmartSchool AI',
+                            'Sistem Presensi Sekolah',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
@@ -241,7 +241,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Icon(Icons.face_retouching_natural, color: Colors.white, size: 16),
                 SizedBox(width: 6),
                 Text(
-                  'Mode Kiosk & Verifikasi Guru',
+                  'Presensi Wajah & Verifikasi Guru',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 12,
@@ -253,7 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 16),
           const Text(
-            'SmartSchool AI',
+            'Absensi Guru',
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w800,
@@ -394,9 +394,9 @@ class _LoginScreenState extends State<LoginScreen> {
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => _isSubmitting ? null : _submit(),
               decoration: InputDecoration(
-                labelText: 'PIN Kiosk 4–6 Digit (Opsional)',
+                labelText: 'PIN Guru 4–6 Digit (Opsional)',
                 hintText: 'Atur PIN saat login pertama',
-                helperText: 'Kosongkan jika sudah pernah mengatur PIN Kiosk.',
+                helperText: 'Kosongkan jika sudah pernah mengatur PIN Guru.',
                 counterText: '',
                 prefixIcon: const Icon(Icons.pin_outlined),
                 suffixIcon: IconButton(
@@ -415,7 +415,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 final trimmed = value?.trim() ?? '';
                 if (trimmed.isEmpty) return null;
                 if (!RegExp(r'^\d{4,6}$').hasMatch(trimmed)) {
-                  return 'PIN Kiosk harus terdiri dari 4 hingga 6 digit angka.';
+                  return 'PIN Guru harus terdiri dari 4 hingga 6 digit angka.';
                 }
                 return null;
               },
@@ -439,7 +439,7 @@ class _LoginScreenState extends State<LoginScreen> {
               OutlinedButton.icon(
                 onPressed: _isSubmitting ? null : _fillDemoTeacher,
                 icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-                label: const Text('Isi Akun Demo Ibu Sari'),
+                label: const Text('Isi Akun Contoh'),
               ),
             ],
           ],

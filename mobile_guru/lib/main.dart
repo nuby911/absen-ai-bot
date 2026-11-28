@@ -116,7 +116,7 @@ class _SmartSchoolGuruAppState extends State<SmartSchoolGuruApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      title: 'SmartSchool AI — Guru',
+      title: 'Absensi Guru',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       home: _initializing
@@ -157,7 +157,7 @@ class _SplashLoadingScreen extends StatelessWidget {
             ),
             SizedBox(height: 16),
             Text(
-              'SmartSchool AI',
+              'Absensi Sekolah',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 24,

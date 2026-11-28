@@ -942,7 +942,7 @@ export default function MasterDataPage() {
                   <th className="px-6 py-3.5">Nama Guru</th>
                   <th className="px-4 py-3.5">Email</th>
                   <th className="px-4 py-3.5">NIP</th>
-                  <th className="px-4 py-3.5">Status PIN Kiosk</th>
+                  <th className="px-4 py-3.5">Status PIN Guru</th>
                   <th className="px-6 py-3.5 text-right">Aksi</th>
                 </tr>
               </thead>

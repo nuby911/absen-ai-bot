@@ -824,11 +824,11 @@ class _KioskScannerScreenState extends State<KioskScannerScreen>
 
     final result = await KioskPinSheet.showWithAction(
       context,
-      title: 'Masukkan PIN Kiosk Guru',
+      title: 'Masukkan PIN Guru',
       subtitle: _sessionClosed
-          ? 'Sesi telah ditutup. Masukkan PIN Guru untuk keluar dari Mode Kiosk.'
-          : 'Mode Kiosk terkunci. Masukkan PIN Guru untuk keluar atau mencatat absen manual.',
-      confirmLabel: 'Buka Kunci & Keluar Kiosk',
+          ? 'Sesi telah ditutup. Masukkan PIN Guru untuk keluar dari pemindaian wajah.'
+          : 'Pemindaian wajah terkunci. Masukkan PIN Guru untuk keluar atau mencatat absen manual.',
+      confirmLabel: 'Buka Kunci & Keluar',
       secondaryActionLabel: _sessionClosed ? null : 'Absen Manual',
       cancelLabel: 'Batal — Kembali ke Pemindaian Wajah',
       onVerify: widget.verifyPinCallback ?? widget.apiClient.verifyKioskPin,
@@ -1103,7 +1103,7 @@ class _KioskScannerScreenState extends State<KioskScannerScreen>
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  _sessionClosed ? 'SESI TUTUP' : 'LIVE KIOSK',
+                  _sessionClosed ? 'SESI TUTUP' : 'AKTIF',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -1248,7 +1248,7 @@ class _KioskScannerScreenState extends State<KioskScannerScreen>
                 key: const Key('kiosk_session_closed_exit_button'),
                 onPressed: _promptPinToExit,
                 icon: const Icon(Icons.lock_open_rounded),
-                label: const Text('Keluar Kiosk (PIN Guru)'),
+                label: const Text('Keluar (PIN Guru)'),
               ),
             ],
           ),
@@ -1268,7 +1268,7 @@ class _KioskScannerScreenState extends State<KioskScannerScreen>
             const CircularProgressIndicator(color: AppColors.kioskCyan),
             const SizedBox(height: 12),
             Text(
-              'Menyiapkan $_activeCameraLabel Kiosk...',
+              'Menyiapkan $_activeCameraLabel...',
               style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 13.5),
             ),
           ],

@@ -15,9 +15,9 @@ const jetBrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SmartSchool AI — Panel Admin Sekolah",
+  title: "Absensi Sekolah — Panel Admin",
   description:
-    "Dashboard Administrasi Master Data, Dataset Wajah Biometrik 512-d, dan Evaluasi Ilmiah FAR/FRR Smart School Attendance.",
+    "Sistem manajemen absensi wajah siswa, jadwal kelas, dan notifikasi WhatsApp orang tua.",
 };
 
 export default function RootLayout({

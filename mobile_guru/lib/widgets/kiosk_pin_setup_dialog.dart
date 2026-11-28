@@ -42,7 +42,7 @@ class KioskPinSetupDialog extends StatefulWidget {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Gagal memeriksa status PIN Kiosk: $exc'),
+              content: Text('Gagal memeriksa status PIN Guru: $exc'),
               backgroundColor: AppColors.danger,
             ),
           );
@@ -109,13 +109,13 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
 
     if (!RegExp(r'^\d{4,6}$').hasMatch(pin)) {
       setState(() {
-        _errorMessage = 'PIN Kiosk harus terdiri dari 4 hingga 6 digit angka.';
+        _errorMessage = 'PIN Guru harus terdiri dari 4 hingga 6 digit angka.';
       });
       return;
     }
     if (pin != confirm) {
       setState(() {
-        _errorMessage = 'Konfirmasi PIN Kiosk tidak sesuai dengan PIN baru.';
+        _errorMessage = 'Konfirmasi PIN Guru tidak sesuai dengan PIN baru.';
       });
       return;
     }
@@ -135,7 +135,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
       Navigator.of(context).pop(true);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('PIN Kiosk berhasil diatur.'),
+          content: Text('PIN Guru berhasil diatur.'),
           backgroundColor: AppColors.success,
         ),
       );
@@ -148,7 +148,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
     } catch (exc) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Gagal menyimpan PIN Kiosk: $exc';
+        _errorMessage = 'Gagal menyimpan PIN Guru: $exc';
         _isSaving = false;
       });
     }
@@ -161,7 +161,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
         children: [
           Icon(Icons.lock_outline_rounded, color: AppColors.primary),
           SizedBox(width: 8),
-          Expanded(child: Text('Atur PIN Kiosk Terlebih Dahulu')),
+          Expanded(child: Text('Atur PIN Guru Terlebih Dahulu')),
         ],
       ),
       content: SingleChildScrollView(
@@ -170,7 +170,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Anda belum memiliki PIN Kiosk. Buat PIN 4–6 digit terlebih dahulu agar dapat membuka kunci Mode Kiosk dan menyetujui presensi manual.',
+              'Anda belum memiliki PIN Guru. Buat PIN 4–6 digit terlebih dahulu agar dapat membuka kunci pemindaian wajah dan menyetujui presensi manual.',
               style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
             const SizedBox(height: 14),
@@ -201,7 +201,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               textInputAction: TextInputAction.next,
               decoration: InputDecoration(
-                labelText: 'PIN Kiosk Baru (4–6 Digit)',
+                labelText: 'PIN Guru Baru (4–6 Digit)',
                 hintText: 'Contoh: 1234',
                 counterText: '',
                 prefixIcon: const Icon(Icons.pin_outlined),
@@ -227,7 +227,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _isSaving ? null : _submit(),
               decoration: InputDecoration(
-                labelText: 'Konfirmasi PIN Kiosk',
+                labelText: 'Konfirmasi PIN Guru',
                 hintText: 'Ulangi PIN 4–6 digit',
                 counterText: '',
                 prefixIcon: const Icon(Icons.lock_reset_outlined),
@@ -263,7 +263,7 @@ class _KioskPinSetupDialogState extends State<KioskPinSetupDialog> {
                     color: Colors.white,
                   ),
                 )
-              : const Text('Simpan PIN Kiosk'),
+              : const Text('Simpan PIN Guru'),
         ),
       ],
     );

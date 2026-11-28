@@ -26,9 +26,9 @@ class KioskPinSheet extends StatefulWidget {
   const KioskPinSheet({
     super.key,
     required this.onVerify,
-    this.title = 'Masukkan PIN Kiosk Guru',
-    this.subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci Mode Kiosk.',
-    this.confirmLabel = 'Buka Kunci & Keluar Kiosk',
+    this.title = 'Masukkan PIN Guru',
+    this.subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci pemindaian wajah.',
+    this.confirmLabel = 'Buka Kunci & Keluar',
     this.secondaryActionLabel,
     this.cancelLabel = 'Batal — Kembali ke Pemindaian Wajah',
     this.minLength = 4,
@@ -52,9 +52,9 @@ class KioskPinSheet extends StatefulWidget {
   static Future<String?> show(
     BuildContext context, {
     required Future<bool> Function(String pin) onVerify,
-    String title = 'Masukkan PIN Kiosk Guru',
-    String subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci Mode Kiosk.',
-    String confirmLabel = 'Buka Kunci & Keluar Kiosk',
+    String title = 'Masukkan PIN Guru',
+    String subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci pemindaian wajah.',
+    String confirmLabel = 'Buka Kunci & Keluar',
     String cancelLabel = 'Batal — Kembali ke Pemindaian Wajah',
   }) {
     return showModalBottomSheet<String>(
@@ -77,9 +77,9 @@ class KioskPinSheet extends StatefulWidget {
   static Future<KioskPinSheetResult?> showWithAction(
     BuildContext context, {
     required Future<bool> Function(String pin) onVerify,
-    String title = 'Masukkan PIN Kiosk Guru',
-    String subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci Mode Kiosk.',
-    String confirmLabel = 'Buka Kunci & Keluar Kiosk',
+    String title = 'Masukkan PIN Guru',
+    String subtitle = 'Masukkan 4–6 digit PIN untuk membuka kunci pemindaian wajah.',
+    String confirmLabel = 'Buka Kunci & Keluar',
     String? secondaryActionLabel,
     String cancelLabel = 'Batal — Kembali ke Pemindaian Wajah',
   }) {
@@ -178,7 +178,7 @@ class _KioskPinSheetState extends State<KioskPinSheet> {
         _isVerifying = false;
         _verifyingAction = null;
         _pin = '';
-        _errorMessage = 'PIN Kiosk salah. Silakan periksa kembali PIN Anda.';
+        _errorMessage = 'PIN Guru salah. Silakan periksa kembali PIN Anda.';
       });
     } on ApiException catch (exc) {
       if (!mounted) return;
@@ -194,7 +194,7 @@ class _KioskPinSheetState extends State<KioskPinSheet> {
         _isVerifying = false;
         _verifyingAction = null;
         _pin = '';
-        _errorMessage = 'Gagal memverifikasi PIN Kiosk. Coba lagi.';
+        _errorMessage = 'Gagal memverifikasi PIN Guru. Coba lagi.';
       });
     }
   }
