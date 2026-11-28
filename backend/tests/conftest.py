@@ -18,6 +18,7 @@ from app.security import create_access_token, hash_secret
 def test_settings(tmp_path: Path) -> Settings:
     """Provide isolated test settings without mutating the cached get_settings()."""
     return Settings(
+        _env_file=None,
         database_url="sqlite+aiosqlite:///:memory:",
         jwt_secret="test-jwt-secret-key-for-smart-school-2026",
         face_engine_mode="deterministic",

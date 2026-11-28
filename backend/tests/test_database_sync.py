@@ -41,7 +41,7 @@ def test_sync_schema_columns_adds_missing_columns_in_sqlite() -> None:
 
 
 def test_create_face_engine_passes_insightface_home(tmp_path) -> None:
-    cfg = Settings(face_engine_mode="insightface", insightface_home=str(tmp_path / "models"))
+    cfg = Settings(_env_file=None, face_engine_mode="insightface", insightface_home=str(tmp_path / "models"))
     engine = create_face_engine(cfg)
     assert isinstance(engine, InsightFaceEngine)
     assert engine.root_dir == str(tmp_path / "models")
@@ -49,6 +49,7 @@ def test_create_face_engine_passes_insightface_home(tmp_path) -> None:
 
 def test_create_face_engine_defaults_root_under_upload_dir(tmp_path) -> None:
     cfg = Settings(
+        _env_file=None,
         face_engine_mode="insightface",
         upload_dir=str(tmp_path / "uploads"),
         insightface_home="",
@@ -62,6 +63,7 @@ def test_create_face_engine_defaults_root_under_upload_dir(tmp_path) -> None:
 async def test_health_ready_endpoint_returns_database_ok(tmp_path) -> None:
     db_path = tmp_path / "ready_test.db"
     cfg = Settings(
+        _env_file=None,
         database_url=f"sqlite+aiosqlite:///{db_path}",
         upload_dir=str(tmp_path / "uploads"),
         face_engine_mode="deterministic",

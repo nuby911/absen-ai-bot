@@ -733,7 +733,7 @@ _IGNORED_WAHA_MESSAGE_TYPES = frozenset(
 
 
 class WahaMessagePayload(BaseModel):
-    """Nested WAHA webhook message payload (`{from, body, mediaUrl?, fromMe?, type?}`)."""
+    """Nested WAHA webhook message payload (`{from, body, mediaUrl?, fromMe?, type?, _data?}`)."""
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -743,6 +743,29 @@ class WahaMessagePayload(BaseModel):
     media: dict[str, Any] | None = None
     from_me: bool = Field(default=False, alias="fromMe")
     type: str | None = None
+    raw_data: dict[str, Any] | None = Field(default=None, alias="_data")
+
+    def resolve_phone_jid(self) -> str:
+        """Resolve real phone JID when WhatsApp multi-device sends an `@lid` address."""
+        sender = (self.from_ or "").strip()
+        if not sender.lower().endswith("@lid") or not isinstance(self.raw_data, dict):
+            return sender
+
+        key_obj = self.raw_data.get("key")
+        info_obj = self.raw_data.get("Info")
+        candidates: list[Any] = [
+            key_obj.get("remoteJidAlt") if isinstance(key_obj, dict) else None,
+            key_obj.get("participantAlt") if isinstance(key_obj, dict) else None,
+            self.raw_data.get("remoteJidAlt"),
+            self.raw_data.get("senderPn"),
+            info_obj.get("SenderAlt") if isinstance(info_obj, dict) else None,
+        ]
+        for cand in candidates:
+            if isinstance(cand, str):
+                trimmed = cand.strip()
+                if trimmed and not trimmed.lower().endswith("@lid"):
+                    return trimmed
+        return sender
 
 
 class WhatsAppWebhookRequest(BaseModel):
@@ -778,15 +801,16 @@ class WhatsAppWebhookRequest(BaseModel):
             msg_type = (self.payload.type or "").strip().lower()
             if msg_type in _IGNORED_WAHA_MESSAGE_TYPES:
                 return None, None, None, True
-            sender_raw = (self.payload.from_ or "").strip()
-            lowered_sender = sender_raw.lower()
+            raw_from = (self.payload.from_ or "").strip()
+            lowered_raw_from = raw_from.lower()
             if (
-                lowered_sender == "status@broadcast"
-                or lowered_sender.endswith("@g.us")
-                or lowered_sender.endswith("@newsletter")
-                or lowered_sender.endswith("@broadcast")
+                lowered_raw_from == "status@broadcast"
+                or lowered_raw_from.endswith("@g.us")
+                or lowered_raw_from.endswith("@newsletter")
+                or lowered_raw_from.endswith("@broadcast")
             ):
                 return None, None, None, True
+            sender_raw = self.payload.resolve_phone_jid()
 
             media_val = self.payload.media_url
             if not media_val and isinstance(self.payload.media, dict):

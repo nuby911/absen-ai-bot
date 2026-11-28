@@ -1322,3 +1322,51 @@ async def test_chatbot_multichild_disambiguation_indonesian_dates_ood_and_guards
     assert tool_res["ok"] is True
     assert tool_res["attachment_url"] is None
     await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_waha_lid_sender_resolved_from_remote_jid_alt(
+    db_session: AsyncSession,
+    seeded_teacher: User,
+    test_settings: Settings,
+    mock_wa: MockWhatsAppProvider,
+) -> None:
+    """WAHA NOWEB @lid payloads resolve real Indonesian JID from _data.key.remoteJidAlt."""
+    from app.providers.llm import RuleBasedLLMProvider
+
+    await _seed_two_families(db_session, seeded_teacher)
+
+    app = _build_test_app_client(
+        db_session=db_session,
+        test_settings=test_settings,
+        mock_wa=mock_wa,
+        llm_provider=RuleBasedLLMProvider(),
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/v1/webhook/whatsapp",
+            json={
+                "event": "message",
+                "payload": {
+                    "from": "215603231072432@lid",
+                    "fromMe": False,
+                    "body": "Apakah anak saya sudah hadir hari ini?",
+                    "_data": {
+                        "key": {
+                            "remoteJid": "215603231072432@lid",
+                            "remoteJidAlt": "6281279001234@s.whatsapp.net",
+                            "addressingMode": "lid",
+                        }
+                    },
+                },
+            },
+        )
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["ignored"] is False
+    assert body["wa_sent"] is True
+    assert "Rubby" in body["reply_text"]
+    assert mock_wa.sent[-1].phone_wa == "6281279001234"

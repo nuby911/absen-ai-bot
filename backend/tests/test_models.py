@@ -42,7 +42,10 @@ def test_all_spec_tables_exist_in_metadata() -> None:
 
 
 def test_settings_defaults() -> None:
-    settings = get_settings()
+    from app.config import Settings
+
+    assert get_settings() is get_settings()
+    settings = Settings(_env_file=None)
     assert settings.jwt_algorithm == "HS256"
     assert settings.access_token_expire_minutes == 480
     assert settings.face_similarity_threshold == 0.55
