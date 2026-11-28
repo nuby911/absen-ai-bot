@@ -6,7 +6,6 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/models.dart';
 import '../widgets/kiosk_pin_setup_dialog.dart';
-import 'leave_verification_screen.dart';
 import 'login_screen.dart';
 import 'session_detail_screen.dart';
 
@@ -56,12 +55,12 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _currentTab = 0;
-  int _leaveRefreshTick = 0;
-  int? _livePendingLeavesCount;
+  int? _selectedDayOfWeek;
   late UserProfile _user;
   TeacherDashboardData? _dashboard;
   bool _isLoading = true;
   bool _isOpeningCreateDialog = false;
+  bool _isOpeningGateSession = false;
   String? _errorMessage;
 
   @override
@@ -78,12 +77,14 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      final dashboard = await widget.apiClient.getTeacherDashboard();
+      final dashboard = await widget.apiClient.getTeacherDashboard(
+        dayOfWeek: _selectedDayOfWeek,
+      );
       final latestUser = widget.apiClient.currentUser;
       if (!mounted) return;
       setState(() {
         _dashboard = dashboard;
-        _livePendingLeavesCount = dashboard.stats.pendingLeavesCount;
+        _selectedDayOfWeek ??= dashboard.selectedDayOfWeek;
         if (latestUser != null) {
           _user = latestUser;
         }
@@ -104,11 +105,75 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _handlePendingLeavesCountLoaded(int count) {
-    if (!mounted || _livePendingLeavesCount == count) return;
-    setState(() {
-      _livePendingLeavesCount = count;
-    });
+  Future<void> _openOrEnterGateSession(TeacherDashboardData? dashboard) async {
+    final existing = dashboard?.gateInSession;
+    if (existing != null) {
+      await _openSessionDetail(existing.id);
+      return;
+    }
+    if (_isOpeningGateSession) return;
+    setState(() => _isOpeningGateSession = true);
+    try {
+      final created = await widget.apiClient.createSession(
+        sessionType: 'gate_in',
+      );
+      if (!mounted) return;
+      await _openSessionDetail(created.id);
+    } on ApiException catch (exc) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(exc.message), backgroundColor: AppColors.danger),
+      );
+    } catch (exc) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal membuka sesi gerbang: $exc'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningGateSession = false);
+      }
+    }
+  }
+
+  Future<void> _openScheduleUnlockDialog(ScheduleItem schedule) async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ScheduleUnlockDialog(schedule: schedule),
+    );
+
+    if (reason == null || !mounted) return;
+
+    try {
+      await widget.apiClient.submitUnlockRequest(
+        scheduleId: schedule.id,
+        sessionDate: _dashboard?.selectedDate,
+        reason: reason,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Permintaan buka kunci berhasil dikirim ke Admin.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } on ApiException catch (exc) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(exc.message), backgroundColor: AppColors.danger),
+      );
+    } catch (exc) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengirim permintaan buka kunci: $exc'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
   }
 
   Future<void> _openSessionDetail(String sessionId) async {
@@ -180,10 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _selectTab(int index) {
     setState(() {
-      _currentTab = index;
-      if (index == 1) {
-        _leaveRefreshTick += 1;
-      }
+      _currentTab = index.clamp(0, 1);
     });
     if (index == 0) {
       _loadDashboard();
@@ -208,16 +270,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pendingCount =
-        _livePendingLeavesCount ?? _dashboard?.stats.pendingLeavesCount ?? 0;
-
     return Scaffold(
       backgroundColor: AppColors.background,
       body: IndexedStack(
-        index: _currentTab,
+        index: _currentTab.clamp(0, 1),
         children: [
           _buildDashboardTab(),
-          _buildLeaveTab(),
           _ProfilePinTab(
             apiClient: widget.apiClient,
             user: _user,
@@ -228,29 +286,17 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentTab,
+        selectedIndex: _currentTab.clamp(0, 1),
         backgroundColor: AppColors.card,
         indicatorColor: AppColors.primaryTint,
         onDestinationSelected: _selectTab,
-        destinations: [
-          const NavigationDestination(
+        destinations: const [
+          NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded, color: AppColors.primary),
             label: 'Beranda',
           ),
           NavigationDestination(
-            icon: _PendingBadgeIcon(
-              count: pendingCount,
-              icon: Icons.fact_check_outlined,
-            ),
-            selectedIcon: _PendingBadgeIcon(
-              count: pendingCount,
-              icon: Icons.fact_check_rounded,
-              color: AppColors.primary,
-            ),
-            label: 'Verifikasi Izin',
-          ),
-          const NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person_rounded, color: AppColors.primary),
             label: 'Profil & PIN',
@@ -260,35 +306,30 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildLeaveTab() {
-    if (widget.leaveVerificationBuilder != null) {
-      return widget.leaveVerificationBuilder!(
-        context,
-        _loadDashboard,
-        _leaveRefreshTick,
-        onPendingCountLoaded: _handlePendingLeavesCountLoaded,
-      );
-    }
-
-    return LeaveVerificationScreen(
-      apiClient: widget.apiClient,
-      onLeaveChanged: _loadDashboard,
-      onPendingCountLoaded: _handlePendingLeavesCountLoaded,
-      refreshTrigger: _leaveRefreshTick,
-    );
-  }
-
   Widget _buildDashboardTab() {
-    final stats = _dashboard?.stats;
-    final sessions = _dashboard?.sessions ?? const <SessionSummary>[];
-    final schedules = _dashboard?.todaySchedules ?? const <ScheduleItem>[];
-    final openedScheduleIds = sessions
+    final dashboard = _dashboard;
+    final stats = dashboard?.stats;
+    final activeDays = dashboard?.schoolActiveDays ?? const [1, 2, 3, 4, 5, 6];
+    final currentDay = _selectedDayOfWeek ?? dashboard?.selectedDayOfWeek ?? 1;
+    final allSessions = dashboard?.sessions ?? const <SessionSummary>[];
+    final gateInId = dashboard?.gateInSession?.id;
+    final sessions = allSessions
+        .where((s) => gateInId == null || s.id != gateInId)
+        .toList();
+    final schedules = dashboard?.todaySchedules ?? const <ScheduleItem>[];
+    final openedScheduleIds = allSessions
         .map((s) => s.scheduleId)
         .whereType<String>()
         .toSet();
     final unopenedSchedules = schedules
         .where((sch) => !openedScheduleIds.contains(sch.id))
         .toList();
+    final openSessions = sessions.where((s) => s.isOpen).toList();
+    final closedSessions = sessions.where((s) => !s.isOpen).toList();
+    final openableSchedules =
+        unopenedSchedules.where((sch) => sch.canOpenNow).toList();
+    final lockedSchedules =
+        unopenedSchedules.where((sch) => !sch.canOpenNow).toList();
 
     return RefreshIndicator(
       onRefresh: _loadDashboard,
@@ -309,7 +350,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 14),
                 ],
                 _buildKpiRow(stats),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
+                if (dashboard?.isHoliday == true) ...[
+                  _buildHolidayBanner(dashboard!),
+                  const SizedBox(height: 14),
+                ],
+                _buildSharedGateCard(dashboard),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
@@ -318,12 +365,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     label: const Text('+ Buka Sesi Presensi Baru'),
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 18),
+                _buildDayFilterStrip(activeDays, currentDay),
+                const SizedBox(height: 16),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text(
-                      'Sesi Presensi Hari Ini',
+                      'Jadwal & Sesi Mengajar',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -331,9 +380,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     Text(
-                      '${sessions.length} sesi',
+                      '${sessions.length} sesi • ${unopenedSchedules.length} jadwal',
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 12.5,
                         color: AppColors.textSecondary,
                         fontWeight: FontWeight.w600,
                       ),
@@ -349,7 +398,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 else if (sessions.isEmpty && unopenedSchedules.isEmpty)
                   _buildEmptySessionsCard()
                 else ...[
-                  ...sessions.map(
+                  ...openSessions.map(
                     (session) => Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: _SessionCard(
@@ -358,24 +407,44 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  if (unopenedSchedules.isNotEmpty) ...[
-                    const SizedBox(height: 8),
+                  ...openableSchedules.map(
+                    (sch) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _UnopenedScheduleCard(
+                        schedule: sch,
+                        onOpenSession: () =>
+                            _showCreateSessionDialog(presetSchedule: sch),
+                      ),
+                    ),
+                  ),
+                  ...lockedSchedules.map(
+                    (sch) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _UnopenedScheduleCard(
+                        schedule: sch,
+                        onOpenSession: () =>
+                            _showCreateSessionDialog(presetSchedule: sch),
+                        onRequestUnlock: () => _openScheduleUnlockDialog(sch),
+                      ),
+                    ),
+                  ),
+                  if (closedSessions.isNotEmpty) ...[
+                    const SizedBox(height: 6),
                     const Text(
-                      'Jadwal Mengajar Belum Dibuka',
+                      'Sesi Selesai (Terkunci)',
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w700,
                         color: AppColors.textSecondary,
                       ),
                     ),
                     const SizedBox(height: 8),
-                    ...unopenedSchedules.map(
-                      (sch) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _UnopenedScheduleCard(
-                          schedule: sch,
-                          onOpenSession: () =>
-                              _showCreateSessionDialog(presetSchedule: sch),
+                    ...closedSessions.map(
+                      (session) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _SessionCard(
+                          session: session,
+                          onTap: () => _openSessionDetail(session.id),
                         ),
                       ),
                     ),
@@ -384,6 +453,194 @@ class _HomeScreenState extends State<HomeScreen> {
               ]),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDayFilterStrip(List<int> activeDays, int currentDay) {
+    const dayLabels = <int, String>{
+      1: 'Senin',
+      2: 'Selasa',
+      3: 'Rabu',
+      4: 'Kamis',
+      5: 'Jumat',
+      6: 'Sabtu',
+      7: 'Minggu',
+    };
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: activeDays.map((day) {
+          final selected = day == currentDay;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text(dayLabels[day] ?? 'Hari $day'),
+              selected: selected,
+              selectedColor: AppColors.primaryTint,
+              labelStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? AppColors.primary : AppColors.textSecondary,
+              ),
+              onSelected: (_) {
+                if (_selectedDayOfWeek == day) return;
+                setState(() => _selectedDayOfWeek = day);
+                _loadDashboard();
+              },
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildHolidayBanner(TeacherDashboardData dashboard) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.warningTint,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.event_busy_rounded, color: AppColors.warning, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Hari Libur: ${dashboard.holidayTitle ?? "Tanggal Merah"}',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Presensi kelas & notifikasi ketidakhadiran otomatis dinonaktifkan.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSharedGateCard(TeacherDashboardData? dashboard) {
+    final gateSession = dashboard?.gateInSession;
+    final windowText = dashboard?.gateInWindowText ?? '05:00 - 08:00 WIB';
+    final canOpenGate = dashboard?.gateInOpenNow == true;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: gateSession != null
+              ? AppColors.primary.withValues(alpha: 0.35)
+              : AppColors.border,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: gateSession != null
+                  ? AppColors.primaryTint
+                  : const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              Icons.face_retouching_natural_rounded,
+              color: gateSession != null
+                  ? AppColors.primary
+                  : AppColors.textSecondary,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Absen Gerbang Masuk Pagi',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (gateSession != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: gateSession.isOpen
+                              ? AppColors.successTint
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          gateSession.isOpen ? 'AKTIF' : 'SELESAI',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: gateSession.isOpen
+                                ? AppColors.success
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  gateSession != null
+                      ? '${gateSession.recordedCount}/${gateSession.totalStudents} siswa scan wajah • Oleh ${gateSession.teacherName ?? "Guru Piket"}'
+                      : canOpenGate
+                          ? 'Jam gerbang aktif ($windowText) • Khusus scan wajah siswa'
+                          : 'Jadwal gerbang $windowText',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (gateSession != null || canOpenGate)
+            ElevatedButton(
+              onPressed: _isOpeningGateSession
+                  ? null
+                  : () => _openOrEnterGateSession(dashboard),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                minimumSize: Size.zero,
+              ),
+              child: Text(
+                gateSession != null ? 'Masuk' : 'Buka Gerbang',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ),
         ],
       ),
     );
@@ -552,7 +809,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildKpiRow(TeacherDashboardStats? stats) {
     final presentRate = stats == null ? '-' : '${stats.presentRate.toStringAsFixed(0)}%';
     final lateCount = stats == null ? '-' : '${stats.lateCount}';
-    final resolvedPending = _livePendingLeavesCount ?? stats?.pendingLeavesCount;
+    final resolvedPending = stats?.pendingLeavesCount;
     final pendingCount = resolvedPending == null ? '-' : '$resolvedPending';
 
     return Row(
@@ -625,29 +882,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _PendingBadgeIcon extends StatelessWidget {
-  const _PendingBadgeIcon({
-    required this.count,
-    required this.icon,
-    this.color,
-  });
-
-  final int count;
-  final IconData icon;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final baseIcon = Icon(icon, color: color);
-    if (count <= 0) return baseIcon;
-    return Badge(
-      label: Text(count > 99 ? '99+' : '$count'),
-      backgroundColor: AppColors.danger,
-      child: baseIcon,
     );
   }
 }
@@ -867,19 +1101,33 @@ class _UnopenedScheduleCard extends StatelessWidget {
   const _UnopenedScheduleCard({
     required this.schedule,
     required this.onOpenSession,
+    this.onRequestUnlock,
   });
 
   final ScheduleItem schedule;
   final VoidCallback onOpenSession;
+  final VoidCallback? onRequestUnlock;
 
   @override
   Widget build(BuildContext context) {
+    final isLocked = !schedule.canOpenNow;
+    final reasonLower = (schedule.openBlockReason ?? '').toLowerCase();
+    final canRequestUnlock = isLocked &&
+        onRequestUnlock != null &&
+        (reasonLower.contains('selesai') ||
+            reasonLower.contains('lewat') ||
+            reasonLower.contains('berakhir'));
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppColors.card,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(
+          color: schedule.isSubstitution
+              ? AppColors.primary.withValues(alpha: 0.4)
+              : AppColors.border,
+        ),
       ),
       child: Row(
         children: [
@@ -890,20 +1138,48 @@ class _UnopenedScheduleCard extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
-                        color: AppColors.warningTint,
+                        color: isLocked
+                            ? const Color(0xFFF1F5F9)
+                            : AppColors.warningTint,
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Text(
-                        'BELUM',
+                      child: Text(
+                        isLocked ? 'TERKUNCI' : 'BELUM',
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.warning,
+                          color: isLocked
+                              ? AppColors.textSecondary
+                              : AppColors.warning,
                         ),
                       ),
                     ),
+                    if (schedule.isSubstitution) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryTint,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'INVAL',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -922,16 +1198,50 @@ class _UnopenedScheduleCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '${schedule.className} • ${AppFormatters.formatTimeShort(schedule.startTime)}–${AppFormatters.formatTimeShort(schedule.endTime)}',
-                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
+                if (schedule.isSubstitution &&
+                    schedule.originalTeacherName != null)
+                  Text(
+                    'Menggantikan ${schedule.originalTeacherName}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                if (isLocked && schedule.openBlockReason != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      schedule.openBlockReason!,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
           const SizedBox(width: 10),
-          OutlinedButton(
-            onPressed: onOpenSession,
-            child: const Text('Buka Sesi'),
-          ),
+          if (!isLocked)
+            OutlinedButton(
+              onPressed: onOpenSession,
+              child: const Text('Buka Sesi'),
+            )
+          else if (canRequestUnlock)
+            OutlinedButton(
+              onPressed: onRequestUnlock,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.warning,
+                side: const BorderSide(color: AppColors.warning),
+              ),
+              child: const Text('Buka Kunci'),
+            ),
         ],
       ),
     );
@@ -1134,19 +1444,15 @@ class _CreateSessionDialogState extends State<_CreateSessionDialog> {
               items: const [
                 DropdownMenuItem(value: 'subject', child: Text('Mata Pelajaran')),
                 DropdownMenuItem(value: 'gate_in', child: Text('Gerbang Masuk')),
-                DropdownMenuItem(value: 'gate_out', child: Text('Gerbang Pulang')),
               ],
               onChanged: (val) {
                 if (val == null) return;
                 setState(() {
                   _sessionType = val;
                   _error = null;
-                  if (val == 'gate_in' || val == 'gate_out') {
+                  if (val == 'gate_in') {
                     _selectedScheduleId = null;
                     _selectedClassId = null;
-                    if (val == 'gate_out') {
-                      _expectedStartTime = null;
-                    }
                   } else if (_resolveValidClassId(_selectedClassId) == null &&
                       widget.classes.isNotEmpty) {
                     _selectedClassId = widget.classes.first.id;
@@ -1704,6 +2010,76 @@ class _ProfilePinTabState extends State<_ProfilePinTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ScheduleUnlockDialog extends StatefulWidget {
+  const _ScheduleUnlockDialog({required this.schedule});
+
+  final ScheduleItem schedule;
+
+  @override
+  State<_ScheduleUnlockDialog> createState() => _ScheduleUnlockDialogState();
+}
+
+class _ScheduleUnlockDialogState extends State<_ScheduleUnlockDialog> {
+  final _reasonController = TextEditingController();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final schedule = widget.schedule;
+    return AlertDialog(
+      title: const Text('Ajukan Buka Kunci Jadwal'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${schedule.className} • ${schedule.subjectName} (${AppFormatters.formatTimeShort(schedule.startTime)}–${AppFormatters.formatTimeShort(schedule.endTime)})',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Jam kelas sudah terlewat. Masukkan alasan agar Admin menyetujui buka kunci sesi:',
+            style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonController,
+            maxLines: 3,
+            decoration: InputDecoration(
+              labelText: 'Alasan buka kunci',
+              hintText: 'Misal: Gangguan jaringan di ruang kelas',
+              errorText: _validationError,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final text = _reasonController.text.trim();
+            if (text.length < 3) {
+              setState(() => _validationError = 'Alasan minimal 3 karakter.');
+              return;
+            }
+            Navigator.of(context).pop(text);
+          },
+          child: const Text('Kirim Permintaan'),
+        ),
+      ],
     );
   }
 }

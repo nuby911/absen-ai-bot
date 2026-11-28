@@ -140,3 +140,60 @@ def build_attendance_wa_message(
         f"- Waktu: {scanned_at_str}\n\n"
         "Terima kasih atas perhatian Bapak/Ibu."
     )
+
+
+def build_daily_absent_wa_message(
+    student_name: str,
+    class_name: str,
+    target_date_str: str,
+) -> str:
+    """Build a polite end-of-day WA alert when a student has no attendance at school."""
+    return (
+        "Yth. Bapak/Ibu Orang Tua/Wali Murid,\n\n"
+        f"Kami informasikan bahwa pada tanggal {target_date_str}, ananda *{student_name}* "
+        f"(Kelas {class_name}) *belum melakukan presensi gerbang maupun mengikuti pembelajaran di kelas* "
+        "serta belum ada pengajuan izin yang disetujui.\n\n"
+        "Apabila ananda berhalangan hadir karena sakit atau izin, mohon informasikan kepada pihak sekolah atau kirim pengajuan izin melalui WhatsApp ini.\n\n"
+        "Terima kasih atas perhatian Bapak/Ibu."
+    )
+
+
+def build_missed_gate_wa_message(
+    student_name: str,
+    class_name: str,
+    target_date_str: str,
+    first_subject_name: str | None = None,
+) -> str:
+    """Build a polite WA notice when a student entered first class without gate scan."""
+    subject_note = (
+        f"mata pelajaran pertama ({first_subject_name})"
+        if first_subject_name
+        else "pelajaran pertama di kelas"
+    )
+    return (
+        "Yth. Bapak/Ibu Orang Tua/Wali Murid,\n\n"
+        f"Kami informasikan bahwa pada tanggal {target_date_str}, ananda *{student_name}* "
+        f"(Kelas {class_name}) tercatat *sudah masuk mengikuti {subject_note}*, "
+        "namun *tidak melakukan scan presensi di gerbang masuk*.\n\n"
+        "Mohon mengingatkan ananda untuk tetap melakukan scan presensi wajah di gerbang saat tiba di sekolah.\n\n"
+        "Terima kasih."
+    )
+
+
+def build_alfa_warning_wa_message(
+    student_name: str,
+    class_name: str,
+    total_alfa: int,
+    threshold_hit: int,
+    warning_index: int,
+    mode_label: str,
+) -> str:
+    """Build a polite SP1/SP2 escalation WA notice for repeated alfa absences."""
+    return (
+        "Yth. Bapak/Ibu Orang Tua/Wali Murid,\n\n"
+        f"*Pemberitahuan Kehadiran (Peringatan ke-{warning_index})*\n"
+        f"Kami informasikan bahwa ananda *{student_name}* (Kelas {class_name}) telah mencapai "
+        f"*{total_alfa}x Alfa / Tanpa Keterangan* ({mode_label}, batas peringatan {threshold_hit}x).\n\n"
+        "Mohon kesediaan Bapak/Ibu untuk berkoordinasi dengan wali kelas atau pihak sekolah terkait pembinaan kehadiran ananda.\n\n"
+        "Terima kasih atas kerja sama Bapak/Ibu."
+    )

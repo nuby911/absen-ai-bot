@@ -133,6 +133,23 @@ async def _seed_classroom_with_faces(
     }
 
 
+async def _allow_unrestricted_test_rules(db_session: AsyncSession) -> None:
+    """Configure test school_rules so time-of-day / weekday doesn't block ad-hoc scan tests."""
+    from app.schemas import SchoolRulesSettingsUpdateRequest
+    from app.services.school_rules import save_school_rules
+
+    await save_school_rules(
+        db_session,
+        SchoolRulesSettingsUpdateRequest(
+            school_active_days=[1, 2, 3, 4, 5, 6, 7],
+            gate_in_start_time="00:00",
+            gate_in_end_time="23:59",
+            enable_gate_out=True,
+            enforce_schedule_time_window=False,
+        ),
+    )
+
+
 async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -140,6 +157,7 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     admin_headers: dict[str, str],
     mock_wa: MockWhatsAppProvider,
 ) -> None:
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     parent_a: Parent = seeded["parent_a"]  # type: ignore[assignment]
@@ -155,11 +173,32 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     )
     assert forbidden.status_code == 403
 
-    # Open subject session for Class A (no expected_start_time -> present)
-    open_res = await client.post(
+    # Poin 10: subject session REJECTS face scan (face scan is gate-only)
+    subj_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
         json={"class_id": class_a.id, "session_type": "subject"},
+    )
+    assert subj_res.status_code == 201
+    subj_scan = await client.post(
+        "/api/v1/attendance/scan",
+        headers=teacher_headers,
+        data={"session_id": subj_res.json()["id"], "liveness_passed": "true"},
+        files={"file": ("kiosk.jpg", _to_jpeg(png_a), "image/jpeg")},
+    )
+    assert subj_scan.status_code == 400
+    assert (
+        await client.post(
+            f"/api/v1/sessions/{subj_res.json()['id']}/close",
+            headers=teacher_headers,
+        )
+    ).status_code == 200
+
+    # Open class-scoped gate_in session for Class A scan check
+    open_res = await client.post(
+        "/api/v1/sessions",
+        headers=teacher_headers,
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     assert open_res.status_code == 201
     session_id = open_res.json()["id"]
@@ -212,7 +251,7 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     assert data2["wa_queued"] is False
     assert len(mock_wa.sent) == 1
 
-    # 3. Student C from Class B must NOT match inside Class A's subject session
+    # 3. Student C from Class B must NOT match inside Class A's scoped session
     cross_class_scan = await client.post(
         "/api/v1/attendance/scan",
         headers=teacher_headers,
@@ -223,7 +262,6 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     assert cross_class_scan.json()["matched"] is False
 
     # 4. Late detection when expected_start_time + tolerance has passed
-    # Close the first open session first so duplicate open session guard allows a new one
     assert (
         await client.post(f"/api/v1/sessions/{session_id}/close", headers=teacher_headers)
     ).status_code == 200
@@ -238,7 +276,7 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
         headers=teacher_headers,
         json={
             "class_id": class_a.id,
-            "session_type": "subject",
+            "session_type": "gate_in",
             "expected_start_time": past_start.isoformat(),
             "late_tolerance_minutes": 5 if (now_wib.hour > 0 or now_wib.minute >= 20) else 0,
         },
@@ -256,7 +294,14 @@ async def test_kiosk_scan_match_triggers_wa_and_prevents_duplicate_wa(
     assert len(mock_wa.sent) == 2
     assert "Terlambat" in mock_wa.sent[1].text
 
-    # 5. Gate session (class_id=None) matches active students across all classes and exposes full roster
+    assert (
+        await client.post(
+            f"/api/v1/sessions/{late_session_res.json()['id']}/close",
+            headers=teacher_headers,
+        )
+    ).status_code == 200
+
+    # 5. General Gate session (class_id=None) matches active students across all classes
     gate_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
@@ -300,6 +345,7 @@ async def test_kiosk_scan_wa_failure_keeps_attendance_and_allows_resend(
     mock_wa: MockWhatsAppProvider,
     client: httpx.AsyncClient,
 ) -> None:
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     parent_a: Parent = seeded["parent_a"]  # type: ignore[assignment]
@@ -311,7 +357,7 @@ async def test_kiosk_scan_wa_failure_keeps_attendance_and_allows_resend(
     open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": class_a.id, "session_type": "subject"},
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     assert open_res.status_code == 201
     session_id = open_res.json()["id"]
@@ -402,6 +448,7 @@ async def test_kiosk_scan_rejects_failed_liveness_and_unrecognized_face(
     teacher_headers: dict[str, str],
     mock_wa: MockWhatsAppProvider,
 ) -> None:
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     png_a: bytes = seeded["png_a"]  # type: ignore[assignment]
@@ -409,7 +456,7 @@ async def test_kiosk_scan_rejects_failed_liveness_and_unrecognized_face(
     open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": class_a.id, "session_type": "subject"},
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     session_id = open_res.json()["id"]
 
@@ -490,21 +537,45 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
     teacher_headers: dict[str, str],
     mock_wa: MockWhatsAppProvider,
 ) -> None:
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     student_a: Student = seeded["student_a"]  # type: ignore[assignment]
     student_b: Student = seeded["student_b"]  # type: ignore[assignment]
     png_a: bytes = seeded["png_a"]  # type: ignore[assignment]
 
-    open_res = await client.post(
+    # Poin 3: Subject manual attendance succeeds WITHOUT PIN and notifies WA!
+    subj_open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
         json={"class_id": class_a.id, "session_type": "subject"},
     )
+    assert subj_open_res.status_code == 201
+    subj_session_id = subj_open_res.json()["id"]
+    subj_manual_ok = await client.post(
+        "/api/v1/attendance/manual",
+        headers=teacher_headers,
+        json={
+            "session_id": subj_session_id,
+            "student_id": student_a.id,
+            "status": "present",
+            "notify_wa": True,
+        },
+    )
+    assert subj_manual_ok.status_code == 201
+    assert subj_manual_ok.json()["wa_status"] == "sent"
+    assert len(mock_wa.sent) == 1
+
+    # Gate manual override STILL requires valid PIN
+    open_res = await client.post(
+        "/api/v1/sessions",
+        headers=teacher_headers,
+        json={"class_id": class_a.id, "session_type": "gate_in"},
+    )
     assert open_res.status_code == 201
     session_id = open_res.json()["id"]
 
-    # 1. Manual attendance rejected with 403 before PIN is configured
+    # 1. Gate manual attendance rejected with 403 before PIN is configured
     no_pin_res = await client.post(
         "/api/v1/attendance/manual",
         headers=teacher_headers,
@@ -556,7 +627,7 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
     assert manual_ok.json()["status"] == "present"
     assert manual_ok.json()["verification_method"] == "manual_teacher"
     assert manual_ok.json()["wa_status"] == "sent"
-    assert len(mock_wa.sent) == 1
+    assert len(mock_wa.sent) == 2
 
     # Check session detail before close: Student A present, Student B unrecorded
     detail_before = await client.get(
@@ -589,7 +660,7 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
     assert by_student_after[student_b.id]["status"] == "absent"
     assert by_student_after[student_b.id]["verification_method"] == "manual_teacher"
     assert by_student_after[student_b.id]["wa_status"] == "skipped"
-    assert len(mock_wa.sent) == 1
+    assert len(mock_wa.sent) == 2
 
     # 5. Scanning on closed session -> 400; closing twice -> 400
     closed_scan = await client.post(
@@ -670,6 +741,7 @@ async def test_dispatch_attendance_wa_survives_commit_rollback_without_expired_o
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """If DB commit fails inside _dispatch_attendance_wa, callers must not raise MissingGreenlet."""
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     png_a: bytes = seeded["png_a"]  # type: ignore[assignment]
@@ -677,7 +749,7 @@ async def test_dispatch_attendance_wa_survives_commit_rollback_without_expired_o
     open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": class_a.id, "session_type": "subject"},
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     assert open_res.status_code == 201
     session_id = open_res.json()["id"]
@@ -716,6 +788,7 @@ async def test_teacher_dashboard_returns_today_sessions_and_stats(
     teacher_headers: dict[str, str],
     admin_headers: dict[str, str],
 ) -> None:
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     parent_a: Parent = seeded["parent_a"]  # type: ignore[assignment]
@@ -882,6 +955,7 @@ async def test_preapproved_leave_synced_on_session_open_close_and_kiosk_upgrade(
     mock_wa: MockWhatsAppProvider,
 ) -> None:
     """Approved leaves auto-populate on POST /sessions, survive close, and kiosk scan upgrades to present."""
+    await _allow_unrestricted_test_rules(db_session)
     seeded = await _seed_classroom_with_faces(db_session)
     class_a: SchoolClass = seeded["class_a"]  # type: ignore[assignment]
     parent_a: Parent = seeded["parent_a"]  # type: ignore[assignment]
@@ -907,7 +981,7 @@ async def test_preapproved_leave_synced_on_session_open_close_and_kiosk_upgrade(
     open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": class_a.id, "session_type": "subject"},
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     assert open_res.status_code == 201
     opened = open_res.json()
@@ -922,7 +996,7 @@ async def test_preapproved_leave_synced_on_session_open_close_and_kiosk_upgrade(
     dup_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": class_a.id, "session_type": "subject"},
+        json={"class_id": class_a.id, "session_type": "gate_in"},
     )
     assert dup_res.status_code == 409
     assert session_id in dup_res.json()["detail"]
@@ -931,7 +1005,7 @@ async def test_preapproved_leave_synced_on_session_open_close_and_kiosk_upgrade(
     bad_sched_type = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"schedule_id": "any-id", "session_type": "gate_in"},
+        json={"schedule_id": "any-id", "session_type": "gate_out"},
     )
     assert bad_sched_type.status_code == 422
 
@@ -1003,6 +1077,7 @@ async def test_gate_out_zero_embeddings_prior_day_open_and_manual_scanned_at(
     """Verify gate_out behavior, 0-embedding non-pollution, prior-day open visibility, and manual scanned_at."""
     from app.routers.attendance import _resolve_scan_status
 
+    await _allow_unrestricted_test_rules(db_session)
     # 1. gate_out never returns "late"
     assert (
         _resolve_scan_status(
@@ -1032,7 +1107,7 @@ async def test_gate_out_zero_embeddings_prior_day_open_and_manual_scanned_at(
     sess_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
-        json={"class_id": empty_class.id, "session_type": "subject"},
+        json={"class_id": empty_class.id, "session_type": "gate_in"},
     )
     assert sess_res.status_code == 201
     empty_sess_id = sess_res.json()["id"]

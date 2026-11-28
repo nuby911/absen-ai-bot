@@ -248,6 +248,12 @@ class ScheduleItem {
     required this.startTime,
     required this.endTime,
     required this.lateToleranceMinutes,
+    this.isSubstitution = false,
+    this.originalTeacherName,
+    this.sessionId,
+    this.sessionStatus,
+    this.canOpenNow = true,
+    this.openBlockReason,
   });
 
   final String id;
@@ -260,6 +266,12 @@ class ScheduleItem {
   final String startTime;
   final String endTime;
   final int lateToleranceMinutes;
+  final bool isSubstitution;
+  final String? originalTeacherName;
+  final String? sessionId;
+  final String? sessionStatus;
+  final bool canOpenNow;
+  final String? openBlockReason;
 
   factory ScheduleItem.fromJson(Map<String, dynamic> json) {
     return ScheduleItem(
@@ -273,6 +285,12 @@ class ScheduleItem {
       startTime: json['start_time'] as String,
       endTime: json['end_time'] as String,
       lateToleranceMinutes: _asInt(json['late_tolerance_minutes'], 15),
+      isSubstitution: json['is_substitution'] as bool? ?? false,
+      originalTeacherName: json['original_teacher_name'] as String?,
+      sessionId: json['session_id'] as String?,
+      sessionStatus: json['session_status'] as String?,
+      canOpenNow: json['can_open_now'] as bool? ?? true,
+      openBlockReason: json['open_block_reason'] as String?,
     );
   }
 }
@@ -328,9 +346,11 @@ class SessionSummary {
     required this.sessionType,
     required this.sessionDate,
     required this.expectedStartTime,
+    this.endTime,
     required this.lateToleranceMinutes,
     required this.openedAt,
     required this.closedAt,
+    this.unlockedUntil,
     required this.status,
     required this.totalStudents,
     required this.presentCount,
@@ -352,9 +372,11 @@ class SessionSummary {
   final String sessionType;
   final String sessionDate;
   final String? expectedStartTime;
+  final String? endTime;
   final int lateToleranceMinutes;
   final DateTime openedAt;
   final DateTime? closedAt;
+  final DateTime? unlockedUntil;
   final String status;
   final int totalStudents;
   final int presentCount;
@@ -395,9 +417,11 @@ class SessionSummary {
       sessionType: json['session_type'] as String,
       sessionDate: json['session_date'] as String,
       expectedStartTime: json['expected_start_time'] as String?,
+      endTime: json['end_time'] as String?,
       lateToleranceMinutes: _asInt(json['late_tolerance_minutes'], 15),
       openedAt: _parseRequiredDateTime(json['opened_at']),
       closedAt: _parseNullableDateTime(json['closed_at']),
+      unlockedUntil: _parseNullableDateTime(json['unlocked_until']),
       status: json['status'] as String,
       totalStudents: _asInt(json['total_students']),
       presentCount: _asInt(json['present_count']),
@@ -475,9 +499,11 @@ class SessionDetail {
     required this.sessionType,
     required this.sessionDate,
     required this.expectedStartTime,
+    this.endTime,
     required this.lateToleranceMinutes,
     required this.openedAt,
     required this.closedAt,
+    this.unlockedUntil,
     required this.status,
     required this.summary,
     required this.students,
@@ -493,9 +519,11 @@ class SessionDetail {
   final String sessionType;
   final String sessionDate;
   final String? expectedStartTime;
+  final String? endTime;
   final int lateToleranceMinutes;
   final DateTime openedAt;
   final DateTime? closedAt;
+  final DateTime? unlockedUntil;
   final String status;
   final SessionSummaryCounters summary;
   final List<StudentAttendanceItem> students;
@@ -563,9 +591,11 @@ class SessionDetail {
       sessionType: json['session_type'] as String,
       sessionDate: json['session_date'] as String,
       expectedStartTime: json['expected_start_time'] as String?,
+      endTime: json['end_time'] as String?,
       lateToleranceMinutes: _asInt(json['late_tolerance_minutes'], 15),
       openedAt: _parseRequiredDateTime(json['opened_at']),
       closedAt: _parseNullableDateTime(json['closed_at']),
+      unlockedUntil: _parseNullableDateTime(json['unlocked_until']),
       status: json['status'] as String,
       summary: summary,
       students: rawStudents
@@ -604,6 +634,14 @@ class TeacherDashboardData {
   const TeacherDashboardData({
     required this.teacherName,
     required this.todayDate,
+    this.schoolActiveDays = const [1, 2, 3, 4, 5, 6],
+    this.selectedDayOfWeek = 1,
+    this.selectedDate,
+    this.isHoliday = false,
+    this.holidayTitle,
+    this.gateInSession,
+    this.gateInOpenNow = false,
+    this.gateInWindowText = '05:00 - 08:00 WIB',
     required this.stats,
     required this.sessions,
     required this.todaySchedules,
@@ -611,6 +649,14 @@ class TeacherDashboardData {
 
   final String teacherName;
   final String todayDate;
+  final List<int> schoolActiveDays;
+  final int selectedDayOfWeek;
+  final String? selectedDate;
+  final bool isHoliday;
+  final String? holidayTitle;
+  final SessionSummary? gateInSession;
+  final bool gateInOpenNow;
+  final String gateInWindowText;
   final TeacherDashboardStats stats;
   final List<SessionSummary> sessions;
   final List<ScheduleItem> todaySchedules;
@@ -618,9 +664,25 @@ class TeacherDashboardData {
   factory TeacherDashboardData.fromJson(Map<String, dynamic> json) {
     final rawSessions = json['sessions'] as List<dynamic>? ?? const [];
     final rawSchedules = json['today_schedules'] as List<dynamic>? ?? const [];
+    final rawDays = json['school_active_days'] as List<dynamic>?;
+    final parsedDays = rawDays != null && rawDays.isNotEmpty
+        ? rawDays.map((item) => _asInt(item, 1)).toList()
+        : const [1, 2, 3, 4, 5, 6];
+    final rawGateSession = json['gate_in_session'];
     return TeacherDashboardData(
       teacherName: json['teacher_name'] as String,
       todayDate: json['today_date'] as String,
+      schoolActiveDays: parsedDays,
+      selectedDayOfWeek: _asInt(json['selected_day_of_week'], 1),
+      selectedDate: json['selected_date'] as String?,
+      isHoliday: json['is_holiday'] as bool? ?? false,
+      holidayTitle: json['holiday_title'] as String?,
+      gateInSession: rawGateSession is Map<String, dynamic>
+          ? SessionSummary.fromJson(rawGateSession)
+          : null,
+      gateInOpenNow: json['gate_in_open_now'] as bool? ?? false,
+      gateInWindowText:
+          json['gate_in_window_text'] as String? ?? '05:00 - 08:00 WIB',
       stats: TeacherDashboardStats.fromJson(json['stats'] as Map<String, dynamic>),
       sessions: rawSessions
           .map((item) => SessionSummary.fromJson(item as Map<String, dynamic>))
@@ -853,6 +915,57 @@ class LeaveVerifyResult {
       syncedSessionsCount: _asInt(json['synced_sessions_count']),
       waSent: json['wa_sent'] as bool? ?? false,
       message: json['message'] as String,
+    );
+  }
+}
+
+/// Permintaan buka kunci sesi tertutup oleh guru (`SessionUnlockRequestResponse`).
+class UnlockRequestItem {
+  const UnlockRequestItem({
+    required this.id,
+    required this.sessionId,
+    required this.scheduleId,
+    required this.className,
+    required this.subjectName,
+    required this.sessionDate,
+    required this.teacherId,
+    required this.teacherName,
+    required this.reason,
+    required this.status,
+    this.adminNote,
+    this.unlockExpiresAt,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String? sessionId;
+  final String? scheduleId;
+  final String? className;
+  final String? subjectName;
+  final String sessionDate;
+  final String teacherId;
+  final String teacherName;
+  final String reason;
+  final String status;
+  final String? adminNote;
+  final DateTime? unlockExpiresAt;
+  final DateTime createdAt;
+
+  factory UnlockRequestItem.fromJson(Map<String, dynamic> json) {
+    return UnlockRequestItem(
+      id: json['id'] as String,
+      sessionId: json['session_id'] as String?,
+      scheduleId: json['schedule_id'] as String?,
+      className: json['class_name'] as String?,
+      subjectName: json['subject_name'] as String?,
+      sessionDate: json['session_date'] as String,
+      teacherId: json['teacher_id'] as String,
+      teacherName: json['teacher_name'] as String? ?? '-',
+      reason: json['reason'] as String,
+      status: json['status'] as String,
+      adminNote: json['admin_note'] as String?,
+      unlockExpiresAt: _parseNullableDateTime(json['unlock_expires_at']),
+      createdAt: _parseRequiredDateTime(json['created_at']),
     );
   }
 }

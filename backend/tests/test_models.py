@@ -37,6 +37,11 @@ def test_all_spec_tables_exist_in_metadata() -> None:
         "face_recognition_logs",
         "chatbot_logs",
         "system_settings",
+        "school_holidays",
+        "schedule_substitutions",
+        "session_unlock_requests",
+        "session_audit_logs",
+        "daily_parent_alert_logs",
     }
     assert set(Base.metadata.tables.keys()) == expected_tables
 

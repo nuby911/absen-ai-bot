@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  CalendarCog,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   ScanFace,
@@ -39,6 +41,18 @@ const NAV_ITEMS = [
     label: "Foto Wajah Siswa",
     description: "Upload & atur foto wajah (maks 5)",
     icon: ScanFace,
+  },
+  {
+    href: "/school-rules",
+    label: "Aturan, Libur & Inval",
+    description: "Jam gerbang, tanggal merah & pengganti",
+    icon: CalendarCog,
+  },
+  {
+    href: "/unlock-requests",
+    label: "Buka Kunci & Audit Log",
+    description: "Persetujuan edit sesi & riwayat",
+    icon: KeyRound,
   },
   {
     href: "/evaluation",

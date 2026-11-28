@@ -13,6 +13,7 @@ from app.models import (
     AttendanceSession,
     LeaveRequest,
     Parent,
+    Schedule,
     SchoolClass,
     Student,
     User,
@@ -20,8 +21,11 @@ from app.models import (
 from app.providers.whatsapp import MockWhatsAppProvider
 
 
-async def _seed_leave_fixtures(db_session: AsyncSession) -> dict[str, object]:
-    """Seed two classes, two parents, and two students for leave workflow tests."""
+async def _seed_leave_fixtures(
+    db_session: AsyncSession,
+    teacher: User | None = None,
+) -> dict[str, object]:
+    """Seed two classes, two parents, two students, and optional teacher schedules for leave tests."""
     class_a = SchoolClass(name="XI IPA 1")
     class_b = SchoolClass(name="XI IPA 2")
     parent_a = Parent(name="Bapak Ahmad", phone_wa="6281279001111")
@@ -44,6 +48,20 @@ async def _seed_leave_fixtures(db_session: AsyncSession) -> dict[str, object]:
         is_active=True,
     )
     db_session.add_all([student_a, student_b])
+    if teacher is not None:
+        # Leave fixtures test 2026-11-20 (Fri=5) and 2026-11-24 (Tue=2) / 2026-11-25 (Wed=3)
+        for cls_obj in (class_a, class_b):
+            for dow in (2, 5):
+                db_session.add(
+                    Schedule(
+                        class_id=cls_obj.id,
+                        teacher_id=teacher.id,
+                        subject_name="Matematika",
+                        day_of_week=dow,
+                        start_time=datetime.strptime("07:30", "%H:%M").time(),
+                        end_time=datetime.strptime("09:00", "%H:%M").time(),
+                    )
+                )
     await db_session.commit()
 
     for obj in (class_a, class_b, parent_a, parent_b, student_a, student_b):
@@ -68,7 +86,7 @@ async def test_list_leave_requests_filtered_by_status(
     admin_headers: dict[str, str],
 ) -> None:
     """List leave requests with enriched fields and status/class filters."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     class_a: SchoolClass = data["class_a"]  # type: ignore[assignment]
     class_b: SchoolClass = data["class_b"]  # type: ignore[assignment]
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
@@ -184,7 +202,7 @@ async def test_approve_leave_updates_or_creates_attendance_and_notifies_parent_w
     mock_wa: MockWhatsAppProvider,
 ) -> None:
     """Approving a sick leave upserts matching sessions, notifies WA, and blocks re-verify."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     class_a: SchoolClass = data["class_a"]  # type: ignore[assignment]
     class_b: SchoolClass = data["class_b"]  # type: ignore[assignment]
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
@@ -353,7 +371,7 @@ async def test_reject_leave_does_not_overwrite_attendance_and_notifies_parent_wa
     mock_wa: MockWhatsAppProvider,
 ) -> None:
     """Rejecting a leave leaves attendance unchanged and notifies parent with optional note."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     class_a: SchoolClass = data["class_a"]  # type: ignore[assignment]
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
     student_a: Student = data["student_a"]  # type: ignore[assignment]
@@ -429,7 +447,7 @@ async def test_approve_leave_survives_wa_failure(
     teacher_headers: dict[str, str],
 ) -> None:
     """When WhatsAppProvider raises an error, approval & attendance sync still commit cleanly."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     class_a: SchoolClass = data["class_a"]  # type: ignore[assignment]
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
     student_a: Student = data["student_a"]  # type: ignore[assignment]
@@ -509,7 +527,7 @@ async def test_verify_leave_atomic_update_blocks_concurrent_race(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Atomic UPDATE WHERE status='pending' rejects a concurrent double-verification race with 400."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
     student_a: Student = data["student_a"]  # type: ignore[assignment]
 
@@ -558,7 +576,7 @@ async def test_verify_leave_rejects_inactive_student_and_preserves_kiosk_attenda
     mock_wa: MockWhatsAppProvider,
 ) -> None:
     """Reject verifying leave for inactive student (400) and never overwrite face_kiosk present/late."""
-    data = await _seed_leave_fixtures(db_session)
+    data = await _seed_leave_fixtures(db_session, seeded_teacher)
     class_a: SchoolClass = data["class_a"]  # type: ignore[assignment]
     parent_a: Parent = data["parent_a"]  # type: ignore[assignment]
     student_a: Student = data["student_a"]  # type: ignore[assignment]
@@ -633,3 +651,51 @@ async def test_verify_leave_rejects_inactive_student_and_preserves_kiosk_attenda
     assert att_after is not None
     assert att_after.status == "present"
     assert att_after.verification_method == "face_kiosk"
+
+
+@pytest.mark.asyncio
+async def test_leave_scoping_blocks_unrelated_teacher(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    seeded_teacher: User,
+    teacher_headers: dict[str, str],
+) -> None:
+    """Teachers without a schedule or substitution for a student's class get [] and 403 on verify."""
+    other_class = SchoolClass(name="XII IPS 9")
+    other_parent = Parent(name="Ibu Rina", phone_wa="6281279009999")
+    db_session.add_all([other_class, other_parent])
+    await db_session.flush()
+
+    other_student = Student(
+        nis="2026999",
+        name="Siswa Kelas Lain",
+        class_id=other_class.id,
+        parent_id=other_parent.id,
+        is_active=True,
+    )
+    db_session.add(other_student)
+    await db_session.flush()
+
+    other_leave = LeaveRequest(
+        student_id=other_student.id,
+        parent_id=other_parent.id,
+        request_type="permit",
+        start_date=date(2026, 11, 24),
+        end_date=date(2026, 11, 24),
+        reason="Keperluan keluarga.",
+        status="pending",
+    )
+    db_session.add(other_leave)
+    await db_session.commit()
+
+    list_res = await client.get("/api/v1/leave-requests", headers=teacher_headers)
+    assert list_res.status_code == 200
+    assert list_res.json() == []
+
+    verify_res = await client.patch(
+        f"/api/v1/leave-requests/{other_leave.id}/verify",
+        json={"decision": "approved", "note": "Coba verifikasi kelas lain"},
+        headers=teacher_headers,
+    )
+    assert verify_res.status_code == 403
+

@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import logging
 from pathlib import Path
 
@@ -25,6 +26,12 @@ from app.routers.attendance import router as attendance_router
 from app.routers.auth import router as auth_router
 from app.routers.leaves import router as leaves_router
 from app.routers.webhook import router as webhook_router
+from app.services.school_rules import (
+    auto_close_expired_sessions,
+    get_school_rules,
+    run_daily_end_of_day_notifications,
+    wib_now,
+)
 from app.security import (
     LOGIN_LOCKOUT_SECONDS,
     LOGIN_MAX_FAILURES,
@@ -57,12 +64,35 @@ def create_app(
             engine, session_factory = create_engine_and_session(cfg.database_url)
             fastapi_app.state.engine = engine
             fastapi_app.state.session_factory = session_factory
+
+            async def _scheduler_loop() -> None:
+                while True:
+                    try:
+                        async with session_factory() as db:
+                            await auto_close_expired_sessions(db)
+                            rules = await get_school_rules(db)
+                            if wib_now().time() >= rules.reconcile_time:
+                                await run_daily_end_of_day_notifications(
+                                    db, fastapi_app.state.whatsapp_provider
+                                )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.warning("Scheduler otomatis harian error: %s", exc)
+                    await asyncio.sleep(60)
+
+            scheduler_task: asyncio.Task[None] | None = None
             try:
                 async with engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
                     await conn.run_sync(sync_schema_columns)
+                scheduler_task = asyncio.create_task(_scheduler_loop())
                 yield
             finally:
+                if scheduler_task is not None:
+                    scheduler_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await scheduler_task
                 await engine.dispose()
                 fastapi_app.state.engine = None
                 fastapi_app.state.session_factory = None

@@ -19,7 +19,9 @@ from app.models import (
     LeaveRequest,
     Parent,
     Schedule,
+    ScheduleSubstitution,
     SchoolClass,
+    SessionUnlockRequest,
     Student,
     User,
 )
@@ -39,6 +41,10 @@ from app.providers.whatsapp import (
     get_whatsapp_provider,
 )
 from app.routers.admin import get_active_face_threshold
+from app.routers.leaves import (
+    _teacher_taught_dates_by_class,
+    _teacher_teaches_class_in_range,
+)
 from app.schemas import (
     AttendanceScanResponse,
     AttendanceSessionCreate,
@@ -50,6 +56,8 @@ from app.schemas import (
     ScheduleResponse,
     SessionStudentAttendanceItem,
     SessionSummaryCounters,
+    SessionUnlockRequestCreate,
+    SessionUnlockRequestResponse,
     TeacherDashboardResponse,
     TeacherDashboardStats,
 )
@@ -59,6 +67,14 @@ from app.security import (
     require_staff,
     require_teacher,
     verify_secret_async,
+)
+from app.services.school_rules import (
+    auto_close_expired_sessions,
+    compute_week_date_for_day,
+    get_holiday_for_date,
+    get_school_rules,
+    get_substitutions_for_date,
+    record_audit_log,
 )
 
 logger = logging.getLogger(__name__)
@@ -302,6 +318,14 @@ async def _build_session_detail(
             )
         )
 
+    sched_end_time: time | None = None
+    if session_row.schedule_id is not None:
+        sched_row = await db.get(Schedule, session_row.schedule_id)
+        if sched_row is not None:
+            sched_end_time = sched_row.end_time
+    elif session_row.session_type == "gate_in":
+        sched_end_time = (await get_school_rules(db)).gate_end
+
     summary = _compute_counters(items)
     return AttendanceSessionDetailResponse(
         id=session_row.id,
@@ -314,9 +338,11 @@ async def _build_session_detail(
         session_type=session_row.session_type,
         session_date=session_row.session_date,
         expected_start_time=session_row.expected_start_time,
+        end_time=sched_end_time,
         late_tolerance_minutes=session_row.late_tolerance_minutes,
         opened_at=session_row.opened_at,
         closed_at=session_row.closed_at,
+        unlocked_until=session_row.unlocked_until,
         status=session_row.status,
         total_students=summary.total_students,
         present_count=summary.present_count,
@@ -337,23 +363,34 @@ async def _query_session_summaries(
     teacher_id: str | None = None,
     session_date: date | None = None,
     include_prior_open: bool = False,
+    include_shared_gate: bool = False,
     status_filter: str | None = None,
     class_id: str | None = None,
+    session_type_filter: str | None = None,
 ) -> list[AttendanceSessionSummary]:
+    rules = await get_school_rules(db)
     stmt = (
         select(
             AttendanceSession,
             SchoolClass.name.label("class_name"),
             User.name.label("teacher_name"),
             Schedule.subject_name.label("subject_name"),
+            Schedule.end_time.label("schedule_end_time"),
         )
         .join(User, AttendanceSession.teacher_id == User.id)
         .outerjoin(SchoolClass, AttendanceSession.class_id == SchoolClass.id)
         .outerjoin(Schedule, AttendanceSession.schedule_id == Schedule.id)
-        .order_by(AttendanceSession.opened_at.desc(), AttendanceSession.id.desc())
     )
     if teacher_id is not None:
-        stmt = stmt.where(AttendanceSession.teacher_id == teacher_id)
+        if include_shared_gate:
+            stmt = stmt.where(
+                or_(
+                    AttendanceSession.teacher_id == teacher_id,
+                    AttendanceSession.session_type == "gate_in",
+                )
+            )
+        else:
+            stmt = stmt.where(AttendanceSession.teacher_id == teacher_id)
     if session_date is not None:
         if include_prior_open:
             stmt = stmt.where(
@@ -368,13 +405,15 @@ async def _query_session_summaries(
         stmt = stmt.where(AttendanceSession.status == status_filter)
     if class_id is not None:
         stmt = stmt.where(AttendanceSession.class_id == class_id)
+    if session_type_filter is not None:
+        stmt = stmt.where(AttendanceSession.session_type == session_type_filter)
 
     session_rows = (await db.execute(stmt)).all()
     if not session_rows:
         return []
 
-    class_ids = {s.class_id for s, _, _, _ in session_rows if s.class_id is not None}
-    has_general_gate = any(s.class_id is None for s, _, _, _ in session_rows)
+    class_ids = {s.class_id for s, _, _, _, _ in session_rows if s.class_id is not None}
+    has_general_gate = any(s.class_id is None for s, _, _, _, _ in session_rows)
     class_student_counts: dict[str, int] = {}
     if class_ids:
         roster_counts = (
@@ -397,7 +436,7 @@ async def _query_session_summaries(
             or 0
         )
 
-    session_ids = [s.id for s, _, _, _ in session_rows]
+    session_ids = [s.id for s, _, _, _, _ in session_rows]
     status_counts_by_session: dict[str, dict[str, int]] = {sid: {} for sid in session_ids}
     att_counts = (
         await db.execute(
@@ -410,7 +449,7 @@ async def _query_session_summaries(
         status_counts_by_session[sid][att_status] = int(cnt)
 
     summaries: list[AttendanceSessionSummary] = []
-    for session_row, class_name, teacher_name, subject_name in session_rows:
+    for session_row, class_name, teacher_name, subject_name, sched_end_time in session_rows:
         sc = status_counts_by_session[session_row.id]
         present_cnt = sc.get("present", 0)
         late_cnt = sc.get("late", 0)
@@ -425,6 +464,11 @@ async def _query_session_summaries(
         )
         total_cnt = max(base_roster_cnt, recorded_cnt)
         unrecorded_cnt = max(0, total_cnt - recorded_cnt)
+        resolved_end_time = (
+            sched_end_time
+            if sched_end_time is not None
+            else (rules.gate_end if session_row.session_type == "gate_in" else None)
+        )
         summaries.append(
             AttendanceSessionSummary(
                 id=session_row.id,
@@ -437,9 +481,11 @@ async def _query_session_summaries(
                 session_type=session_row.session_type,
                 session_date=session_row.session_date,
                 expected_start_time=session_row.expected_start_time,
+                end_time=resolved_end_time,
                 late_tolerance_minutes=session_row.late_tolerance_minutes,
                 opened_at=session_row.opened_at,
                 closed_at=session_row.closed_at,
+                unlocked_until=session_row.unlocked_until,
                 status=session_row.status,
                 total_students=total_cnt,
                 present_count=present_cnt,
@@ -451,6 +497,15 @@ async def _query_session_summaries(
                 recorded_count=recorded_cnt,
             )
         )
+
+    # Order: open sessions first (earliest schedule/start at top), closed sessions at bottom.
+    summaries.sort(
+        key=lambda item: (
+            0 if item.status == "open" else 1,
+            item.expected_start_time or time(23, 59, 59),
+            item.opened_at,
+        )
+    )
     return summaries
 
 
@@ -557,18 +612,48 @@ async def _match_best_student(
 
 @router.get("/teacher/dashboard", response_model=TeacherDashboardResponse)
 async def get_teacher_dashboard(
+    day_of_week: int | None = Query(default=None, ge=1, le=7),
     current_user: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db),
 ) -> TeacherDashboardResponse:
-    """Return today's stats, today + prior unclosed open sessions, and schedules."""
-    today = _wib_now().date()
-    today_dow = today.isoweekday()
+    """Return stats, weekly day-filtered schedules (with substitutions), and shared gate session."""
+    now_wib = _wib_now()
+    today = now_wib.date()
+    selected_dow = day_of_week or today.isoweekday()
+    selected_date = compute_week_date_for_day(today, selected_dow)
 
+    await auto_close_expired_sessions(db, now_wib_dt=now_wib)
+    rules = await get_school_rules(db)
+    selected_holiday = await get_holiday_for_date(db, selected_date)
+    today_holiday = (
+        selected_holiday
+        if selected_date == today
+        else await get_holiday_for_date(db, today)
+    )
+    subs_map = await get_substitutions_for_date(db, selected_date)
+
+    # Sessions for selected_date (+ prior open sessions only when viewing today)
     sessions = await _query_session_summaries(
         db,
         teacher_id=current_user.id,
+        session_date=selected_date,
+        include_prior_open=(selected_date == today),
+        include_shared_gate=True,
+    )
+
+    today_gate_summaries = await _query_session_summaries(
+        db,
         session_date=today,
-        include_prior_open=True,
+        session_type_filter="gate_in",
+    )
+    gate_in_session = today_gate_summaries[0] if today_gate_summaries else None
+    gate_in_open_now = (
+        today_holiday is None
+        and today.isoweekday() in rules.school_active_days
+        and (
+            not rules.enforce_schedule_time_window
+            or (rules.gate_start <= now_wib.time() <= rules.gate_end)
+        )
     )
 
     today_sessions = [s for s in sessions if s.session_date == today]
@@ -581,47 +666,179 @@ async def get_teacher_dashboard(
         else 0.0
     )
 
-    pending_leaves_count = (
-        await db.scalar(
-            select(func.count(LeaveRequest.id)).where(LeaveRequest.status == "pending")
-        )
-    ) or 0
-
-    schedule_rows = (
+    # Scoped pending leave count for this teacher's classes
+    class_scheds, subs_away, subs_to_me = await _teacher_taught_dates_by_class(
+        db, current_user.id
+    )
+    pending_leave_rows = (
         await db.execute(
-            select(Schedule, SchoolClass.name.label("class_name"))
+            select(LeaveRequest, Student.class_id)
+            .join(Student, LeaveRequest.student_id == Student.id)
+            .where(LeaveRequest.status == "pending")
+        )
+    ).all()
+    pending_leaves_count = sum(
+        1
+        for lr, cls_id in pending_leave_rows
+        if _teacher_teaches_class_in_range(
+            cls_id,
+            lr.start_date,
+            lr.end_date,
+            class_scheds,
+            subs_away,
+            subs_to_me,
+        )
+    )
+
+    # Gather schedules for selected_dow (own schedules not substituted away + incoming inval)
+    own_sched_rows = (
+        await db.execute(
+            select(Schedule, SchoolClass.name.label("class_name"), User.name.label("teacher_name"))
             .join(SchoolClass, Schedule.class_id == SchoolClass.id)
+            .join(User, Schedule.teacher_id == User.id)
             .where(
                 Schedule.teacher_id == current_user.id,
-                Schedule.day_of_week == today_dow,
+                Schedule.day_of_week == selected_dow,
             )
             .order_by(Schedule.start_time)
         )
     ).all()
-    today_schedules = [
-        ScheduleResponse(
-            id=sched.id,
-            class_id=sched.class_id,
-            class_name=c_name,
-            teacher_id=sched.teacher_id,
-            teacher_name=current_user.name,
-            subject_name=sched.subject_name,
-            day_of_week=sched.day_of_week,
-            start_time=sched.start_time,
-            end_time=sched.end_time,
-            late_tolerance_minutes=sched.late_tolerance_minutes,
-        )
-        for sched, c_name in schedule_rows
+
+    sub_in_sched_ids = [
+        sched_id
+        for sched_id, sub in subs_map.items()
+        if sub.substitute_teacher_id == current_user.id
     ]
+    sub_in_rows: list[Any] = []
+    if sub_in_sched_ids:
+        sub_in_rows = list(
+            (
+                await db.execute(
+                    select(
+                        Schedule,
+                        SchoolClass.name.label("class_name"),
+                        User.name.label("teacher_name"),
+                    )
+                    .join(SchoolClass, Schedule.class_id == SchoolClass.id)
+                    .join(User, Schedule.teacher_id == User.id)
+                    .where(
+                        Schedule.id.in_(sub_in_sched_ids),
+                        Schedule.day_of_week == selected_dow,
+                    )
+                )
+            ).all()
+        )
+
+    effective_rows: list[tuple[Schedule, str, str, bool, str | None]] = []
+    seen_sched_ids: set[str] = set()
+    for sched, c_name, t_name in own_sched_rows:
+        sub_item = subs_map.get(sched.id)
+        if sub_item is not None and sub_item.substitute_teacher_id != current_user.id:
+            # Assigned to substitute teacher on selected_date -> hidden from original teacher
+            continue
+        seen_sched_ids.add(sched.id)
+        effective_rows.append((sched, c_name, t_name, False, None))
+    for sched, c_name, orig_t_name in sub_in_rows:
+        if sched.id in seen_sched_ids:
+            continue
+        seen_sched_ids.add(sched.id)
+        effective_rows.append((sched, c_name, current_user.name, True, orig_t_name))
+
+    existing_sess_by_sched: dict[str, AttendanceSession] = {}
+    if seen_sched_ids:
+        sess_rows = (
+            await db.scalars(
+                select(AttendanceSession)
+                .where(
+                    AttendanceSession.schedule_id.in_(seen_sched_ids),
+                    AttendanceSession.session_date == selected_date,
+                )
+                .order_by(AttendanceSession.opened_at.desc())
+            )
+        ).all()
+        for sr in sess_rows:
+            if sr.schedule_id and sr.schedule_id not in existing_sess_by_sched:
+                existing_sess_by_sched[sr.schedule_id] = sr
+
+    today_schedules: list[ScheduleResponse] = []
+    for sched, c_name, resolved_t_name, is_sub, orig_t_name in effective_rows:
+        existing_sess = existing_sess_by_sched.get(sched.id)
+        sess_id = existing_sess.id if existing_sess is not None else None
+        sess_status = existing_sess.status if existing_sess is not None else None
+
+        can_open = True
+        block_reason: str | None = None
+        if selected_holiday is not None:
+            can_open = False
+            block_reason = f"Hari libur: {selected_holiday.title}"
+        elif selected_dow not in rules.school_active_days:
+            can_open = False
+            block_reason = "Bukan hari aktif sekolah."
+        elif sess_status == "open":
+            can_open = True
+        elif sess_status == "closed":
+            can_open = False
+            block_reason = "Sesi sudah selesai & terkunci. Ajukan Buka Kunci ke Admin jika perlu perubahan."
+        elif rules.enforce_schedule_time_window:
+            if selected_date > today:
+                can_open = False
+                block_reason = f"Jadwal baru tersedia pada {selected_date.strftime('%d/%m/%Y')}."
+            elif selected_date < today:
+                can_open = False
+                block_reason = "Jam jadwal sudah terlewat. Ajukan Buka Kunci ke Admin jika terkendala."
+            elif now_wib.time() < sched.start_time:
+                can_open = False
+                block_reason = f"Baru dapat dibuka mulai {sched.start_time.strftime('%H:%M')} WIB."
+            elif now_wib.time() > sched.end_time:
+                can_open = False
+                block_reason = "Jam pelajaran telah berakhir. Ajukan Buka Kunci ke Admin jika terkendala."
+
+        today_schedules.append(
+            ScheduleResponse(
+                id=sched.id,
+                class_id=sched.class_id,
+                class_name=c_name,
+                teacher_id=current_user.id if is_sub else sched.teacher_id,
+                teacher_name=resolved_t_name,
+                subject_name=sched.subject_name,
+                day_of_week=sched.day_of_week,
+                start_time=sched.start_time,
+                end_time=sched.end_time,
+                late_tolerance_minutes=sched.late_tolerance_minutes,
+                is_substitution=is_sub,
+                original_teacher_name=orig_t_name,
+                session_id=sess_id,
+                session_status=sess_status,
+                can_open_now=can_open,
+                open_block_reason=block_reason,
+            )
+        )
+
+    # Order: open/upcoming earliest first, closed at bottom
+    today_schedules.sort(
+        key=lambda s: (
+            1 if s.session_status == "closed" else 0,
+            s.start_time,
+        )
+    )
 
     return TeacherDashboardResponse(
         teacher_name=current_user.name,
         today_date=today,
+        selected_day_of_week=selected_dow,
+        selected_date=selected_date,
+        school_active_days=list(rules.school_active_days),
+        is_holiday=selected_holiday is not None,
+        holiday_title=selected_holiday.title if selected_holiday else None,
+        gate_in_session=gate_in_session,
+        gate_in_start_time=rules.gate_in_start_time,
+        gate_in_end_time=rules.gate_in_end_time,
+        gate_in_open_now=gate_in_open_now,
         stats=TeacherDashboardStats(
             present_rate=present_rate,
             present_count=present_count,
             late_count=late_count,
-            pending_leaves_count=int(pending_leaves_count),
+            pending_leaves_count=pending_leaves_count,
         ),
         sessions=sessions,
         today_schedules=today_schedules,
@@ -657,11 +874,57 @@ async def create_attendance_session(
     current_user: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db),
 ) -> AttendanceSessionSummary:
-    """Open a new gate or subject attendance session and pre-apply approved leaves."""
+    """Open a gate or subject session while enforcing school calendar, inval, and time-window rules."""
+    rules = await get_school_rules(db)
+    now_wib = _wib_now()
+    today_wib = now_wib.date()
+    resolved_session_date = payload.session_date or today_wib
+
+    if payload.schedule_id is not None and payload.session_type != "subject":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Jadwal mata pelajaran hanya dapat dipilih untuk sesi bertipe 'subject'.",
+        )
+
+    if payload.session_type == "gate_out" and not rules.enable_gate_out:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sesi Gerbang Pulang dinonaktifkan. Hanya Gerbang Masuk pagi yang aktif.",
+        )
+
     class_id = payload.class_id
     expected_start_time = payload.expected_start_time
     late_tolerance_minutes = payload.late_tolerance_minutes
     subject_name: str | None = None
+    sched_end_time: time | None = None
+
+    if payload.session_type == "gate_in":
+        holiday = await get_holiday_for_date(db, resolved_session_date)
+        if holiday is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Hari ini terdaftar sebagai hari libur ({holiday.title}).",
+            )
+        if resolved_session_date.isoweekday() not in rules.school_active_days:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Hari ini bukan hari sekolah aktif.",
+            )
+        if (
+            rules.enforce_schedule_time_window
+            and resolved_session_date == today_wib
+            and not (rules.gate_start <= now_wib.time() <= rules.gate_end)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Sesi Gerbang Masuk hanya dapat dibuka pukul "
+                    f"{rules.gate_in_start_time}–{rules.gate_in_end_time} WIB."
+                ),
+            )
+        if expected_start_time is None:
+            expected_start_time = rules.gate_end
+        sched_end_time = rules.gate_end
 
     if payload.schedule_id is not None:
         if payload.session_type != "subject":
@@ -675,6 +938,75 @@ async def create_attendance_session(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Jadwal pelajaran tidak ditemukan.",
             )
+
+        holiday = await get_holiday_for_date(db, resolved_session_date)
+        if holiday is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Tanggal {resolved_session_date.strftime('%d/%m/%Y')} adalah hari libur ({holiday.title}).",
+            )
+        if resolved_session_date.isoweekday() not in rules.school_active_days:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tanggal tersebut bukan hari sekolah aktif.",
+            )
+
+        subs_map = await get_substitutions_for_date(db, resolved_session_date)
+        active_sub = subs_map.get(schedule.id)
+        effective_teacher_id = (
+            active_sub.substitute_teacher_id if active_sub is not None else schedule.teacher_id
+        )
+        if current_user.id != effective_teacher_id:
+            if active_sub is not None and current_user.id == schedule.teacher_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Jadwal Anda pada tanggal ini sedang digantikan oleh guru pengganti.",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak terdaftar sebagai pengampu atau guru pengganti jadwal ini.",
+            )
+
+        existing_for_sched = await db.scalar(
+            select(AttendanceSession).where(
+                AttendanceSession.schedule_id == schedule.id,
+                AttendanceSession.session_date == resolved_session_date,
+            ).limit(1)
+        )
+        if existing_for_sched is not None:
+            if existing_for_sched.status == "closed":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Sesi untuk jadwal ini sudah ditutup pada tanggal tersebut dan terkunci hingga minggu depan. "
+                        "Ajukan Buka Kunci ke Admin jika perlu perubahan."
+                    ),
+                )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Sesi presensi serupa masih berstatus terbuka (session_id={existing_for_sched.id}). "
+                    "Lanjutkan sesi yang sedang aktif atau tutup terlebih dahulu."
+                ),
+            )
+
+        if rules.enforce_schedule_time_window:
+            if resolved_session_date != today_wib or schedule.day_of_week != resolved_session_date.isoweekday():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Sesi jadwal hanya dapat dibuka pada hari dan tanggal jadwal berlangsung.",
+                )
+            if now_wib.time() < schedule.start_time:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Jadwal belum dimulai. Sesi baru dapat dibuka mulai pukul {schedule.start_time.strftime('%H:%M')} WIB.",
+                )
+            if now_wib.time() > schedule.end_time:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Jam pelajaran telah selesai. Ajukan Permintaan Buka Kunci ke Admin jika terkendala teknis.",
+                )
+
         if class_id is None:
             class_id = schedule.class_id
         elif class_id != schedule.class_id:
@@ -687,6 +1019,7 @@ async def create_attendance_session(
         if late_tolerance_minutes is None:
             late_tolerance_minutes = schedule.late_tolerance_minutes
         subject_name = schedule.subject_name
+        sched_end_time = schedule.end_time
 
     if payload.session_type == "subject" and class_id is None:
         raise HTTPException(
@@ -703,8 +1036,6 @@ async def create_attendance_session(
                 detail="Kelas tidak ditemukan.",
             )
         class_name = school_class.name
-
-    resolved_session_date = payload.session_date or _wib_now().date()
 
     # Duplicate open session guard on (session_date, session_type, class_id, schedule_id)
     dup_stmt = select(AttendanceSession).where(
@@ -794,9 +1125,11 @@ async def create_attendance_session(
         session_type=session_row.session_type,
         session_date=session_row.session_date,
         expected_start_time=session_row.expected_start_time,
+        end_time=sched_end_time,
         late_tolerance_minutes=session_row.late_tolerance_minutes,
         opened_at=session_row.opened_at,
         closed_at=session_row.closed_at,
+        unlocked_until=session_row.unlocked_until,
         status=session_row.status,
         total_students=total_students,
         permit_count=permit_count,
@@ -910,6 +1243,11 @@ async def scan_kiosk_face(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Sesi presensi sudah ditutup. Tidak dapat memindai wajah.",
+        )
+    if session_row.session_type not in {"gate_in", "gate_out"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Scan wajah hanya diperbolehkan untuk sesi Gerbang Masuk. Sesi mata pelajaran menggunakan presensi manual guru.",
         )
 
     normalized_note = condition_note.strip() or None if condition_note is not None else None
@@ -1203,35 +1541,50 @@ async def create_manual_attendance(
     whatsapp_provider: WhatsAppProvider = Depends(get_whatsapp_provider),
     pin_limiter: AttemptRateLimiter = Depends(get_pin_rate_limiter),
 ) -> ManualAttendanceResponse:
-    """Record or update manual teacher attendance after verifying the teacher's kiosk PIN."""
-    if not current_user.kiosk_pin_hash:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="PIN Kiosk belum diatur. Silakan atur PIN Kiosk terlebih dahulu.",
-        )
-    allowed, retry_after = pin_limiter.check_allowed(current_user.id)
-    if not allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"Terlalu banyak percobaan PIN Kiosk gagal. Coba lagi dalam {retry_after} detik."
-            ),
-            headers={"Retry-After": str(retry_after)},
-        )
-    if not (await verify_secret_async(payload.kiosk_pin, current_user.kiosk_pin_hash)):
-        pin_limiter.record_failure(current_user.id)
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="PIN Kiosk tidak valid.",
-        )
-    pin_limiter.reset(current_user.id)
-
+    """Record or update manual teacher attendance (no PIN required on subject sessions)."""
     session_row, _, _, subject_name = await _get_session_with_meta(db, payload.session_id)
+    if session_row.unlocked_until is not None:
+        exp = (
+            session_row.unlocked_until.replace(tzinfo=timezone.utc)
+            if session_row.unlocked_until.tzinfo is None
+            else session_row.unlocked_until
+        )
+        if _utc_now() >= exp:
+            await auto_close_expired_sessions(db)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Masa buka kunci sesi oleh Admin telah berakhir.",
+            )
     if session_row.status != "open":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Sesi presensi sudah ditutup. Tidak dapat mencatat presensi manual.",
+            detail="Sesi presensi sudah ditutup. Ajukan Buka Kunci ke Admin jika perlu perubahan.",
         )
+
+    if session_row.session_type != "subject":
+        if not current_user.kiosk_pin_hash:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="PIN Guru belum diatur. Silakan atur PIN Guru terlebih dahulu.",
+            )
+        allowed, retry_after = pin_limiter.check_allowed(current_user.id)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"Terlalu banyak percobaan PIN gagal. Coba lagi dalam {retry_after} detik."
+                ),
+                headers={"Retry-After": str(retry_after)},
+            )
+        if not payload.kiosk_pin or not (
+            await verify_secret_async(payload.kiosk_pin, current_user.kiosk_pin_hash)
+        ):
+            pin_limiter.record_failure(current_user.id)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="PIN Guru tidak valid.",
+            )
+        pin_limiter.reset(current_user.id)
 
     student_row = (
         await db.execute(
@@ -1277,6 +1630,7 @@ async def create_manual_attendance(
             Attendance.student_id == student_id_val,
         )
     )
+    prev_status = attendance.status if attendance is not None else "unrecorded"
     if attendance is None:
         attendance = Attendance(
             session_id=session_id_val,
@@ -1297,6 +1651,22 @@ async def create_manual_attendance(
             attendance.wa_status = "pending"
         elif attendance.wa_status != "sent":
             attendance.wa_status = "skipped"
+
+    if session_row.unlocked_until is not None:
+        await record_audit_log(
+            db,
+            session_id=session_id_val,
+            schedule_id=session_row.schedule_id,
+            actor_user_id=current_user.id,
+            actor_name=current_user.name,
+            actor_role=current_user.role,
+            action="manual_edit_unlocked",
+            reason="Perubahan presensi manual selama masa buka kunci Admin.",
+            target_student_id=student_id_val,
+            target_student_name=student_name_val,
+            before_status=prev_status,
+            after_status=payload.status,
+        )
 
     try:
         await db.commit()
@@ -1417,4 +1787,169 @@ async def resend_attendance_wa(
             if sent
             else "Gagal mengirim ulang notifikasi WhatsApp. Periksa koneksi gateway WA."
         ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Teacher Unlock Request Endpoints (Poin 5)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/teacher/unlock-requests", response_model=list[SessionUnlockRequestResponse])
+async def list_my_unlock_requests(
+    current_user: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db),
+) -> list[SessionUnlockRequestResponse]:
+    """List unlock requests submitted by the authenticated teacher."""
+    rows = (
+        await db.execute(
+            select(
+                SessionUnlockRequest,
+                Schedule.subject_name.label("subject_name"),
+                SchoolClass.name.label("class_name"),
+            )
+            .outerjoin(Schedule, SessionUnlockRequest.schedule_id == Schedule.id)
+            .outerjoin(SchoolClass, Schedule.class_id == SchoolClass.id)
+            .where(SessionUnlockRequest.teacher_id == current_user.id)
+            .order_by(SessionUnlockRequest.created_at.desc())
+        )
+    ).all()
+
+    reviewer_ids = {req.reviewed_by for req, _, _ in rows if req.reviewed_by}
+    reviewer_names: dict[str, str] = {}
+    if reviewer_ids:
+        reviewers = (await db.scalars(select(User).where(User.id.in_(reviewer_ids)))).all()
+        reviewer_names = {u.id: u.name for u in reviewers}
+
+    return [
+        SessionUnlockRequestResponse(
+            id=req.id,
+            session_id=req.session_id,
+            schedule_id=req.schedule_id,
+            class_name=c_name,
+            subject_name=s_name,
+            session_date=req.session_date,
+            teacher_id=req.teacher_id,
+            teacher_name=current_user.name,
+            reason=req.reason,
+            status=req.status,
+            reviewed_by=req.reviewed_by,
+            reviewed_by_name=reviewer_names.get(req.reviewed_by) if req.reviewed_by else None,
+            reviewed_at=req.reviewed_at,
+            admin_note=req.admin_note,
+            unlock_expires_at=req.unlock_expires_at,
+            created_at=req.created_at,
+        )
+        for req, s_name, c_name in rows
+    ]
+
+
+@router.post(
+    "/teacher/unlock-requests",
+    response_model=SessionUnlockRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_unlock_request(
+    payload: SessionUnlockRequestCreate,
+    current_user: User = Depends(require_teacher),
+    db: AsyncSession = Depends(get_db),
+) -> SessionUnlockRequestResponse:
+    """Submit a request to Admin to unlock/reopen a locked or missed schedule session."""
+    target_session: AttendanceSession | None = None
+    target_schedule: Schedule | None = None
+    target_date = payload.session_date or _wib_now().date()
+    class_name: str | None = None
+    subject_name: str | None = None
+
+    if payload.session_id is not None:
+        target_session, class_name, _, subject_name = await _get_session_with_meta(
+            db, payload.session_id
+        )
+        target_date = target_session.session_date
+        if target_session.schedule_id is not None:
+            target_schedule = await db.get(Schedule, target_session.schedule_id)
+    if target_schedule is None and payload.schedule_id is not None:
+        target_schedule = await db.get(Schedule, payload.schedule_id)
+        if target_schedule is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Jadwal pelajaran tidak ditemukan.",
+            )
+        subject_name = target_schedule.subject_name
+        sc = await db.get(SchoolClass, target_schedule.class_id)
+        class_name = sc.name if sc else None
+
+    if target_schedule is not None:
+        subs = await get_substitutions_for_date(db, target_date)
+        active_sub = subs.get(target_schedule.id)
+        effective_teacher_id = (
+            active_sub.substitute_teacher_id
+            if active_sub is not None
+            else target_schedule.teacher_id
+        )
+        if current_user.id != effective_teacher_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak berwenang mengajukan buka kunci untuk jadwal ini.",
+            )
+
+    existing_pending = await db.scalar(
+        select(SessionUnlockRequest).where(
+            SessionUnlockRequest.teacher_id == current_user.id,
+            SessionUnlockRequest.status == "pending",
+            SessionUnlockRequest.session_date == target_date,
+            (
+                SessionUnlockRequest.session_id == target_session.id
+                if target_session is not None
+                else SessionUnlockRequest.schedule_id
+                == (target_schedule.id if target_schedule is not None else None)
+            ),
+        )
+    )
+    if existing_pending is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pengajuan buka kunci Anda untuk sesi ini masih menunggu persetujuan Admin.",
+        )
+
+    req = SessionUnlockRequest(
+        session_id=target_session.id if target_session is not None else None,
+        schedule_id=target_schedule.id if target_schedule is not None else None,
+        session_date=target_date,
+        teacher_id=current_user.id,
+        reason=payload.reason,
+        status="pending",
+    )
+    db.add(req)
+    await db.flush()
+    await record_audit_log(
+        db,
+        session_id=req.session_id,
+        schedule_id=req.schedule_id,
+        actor_user_id=current_user.id,
+        actor_name=current_user.name,
+        actor_role=current_user.role,
+        action="unlock_requested",
+        reason=payload.reason,
+    )
+    await db.commit()
+    await db.refresh(req)
+
+    return SessionUnlockRequestResponse(
+        id=req.id,
+        session_id=req.session_id,
+        schedule_id=req.schedule_id,
+        class_name=class_name,
+        subject_name=subject_name,
+        session_date=req.session_date,
+        teacher_id=req.teacher_id,
+        teacher_name=current_user.name,
+        reason=req.reason,
+        status=req.status,
+        reviewed_by=None,
+        reviewed_by_name=None,
+        reviewed_at=None,
+        admin_note=None,
+        unlock_expires_at=None,
+        created_at=req.created_at,
     )

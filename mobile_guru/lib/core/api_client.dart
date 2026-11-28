@@ -359,9 +359,15 @@ class ApiClient {
   // Dashboard Guru, Kelas, Siswa, Jadwal & Sesi Presensi
   // ---------------------------------------------------------------------------
 
-  Future<TeacherDashboardData> getTeacherDashboard() async {
+  Future<TeacherDashboardData> getTeacherDashboard({int? dayOfWeek}) async {
+    final query = <String, dynamic>{
+      'day_of_week': ?dayOfWeek,
+    };
     final data = await _request<Map<String, dynamic>>(
-      () => _dio.get<dynamic>('/teacher/dashboard'),
+      () => _dio.get<dynamic>(
+        '/teacher/dashboard',
+        queryParameters: query.isEmpty ? null : query,
+      ),
     );
     return TeacherDashboardData.fromJson(data);
   }
@@ -487,19 +493,21 @@ class ApiClient {
     required String sessionId,
     required String studentId,
     required String status,
-    required String kioskPin,
+    String? kioskPin,
     bool notifyWa = true,
   }) async {
+    final payload = <String, dynamic>{
+      'session_id': sessionId,
+      'student_id': studentId,
+      'status': status,
+      if (kioskPin != null && kioskPin.trim().isNotEmpty)
+        'kiosk_pin': kioskPin.trim(),
+      'notify_wa': notifyWa,
+    };
     final data = await _request<Map<String, dynamic>>(
       () => _dio.post<dynamic>(
         '/attendance/manual',
-        data: {
-          'session_id': sessionId,
-          'student_id': studentId,
-          'status': status,
-          'kiosk_pin': kioskPin.trim(),
-          'notify_wa': notifyWa,
-        },
+        data: payload,
       ),
     );
     return ManualAttendanceResult.fromJson(data);
@@ -521,10 +529,12 @@ class ApiClient {
   Future<List<LeaveRequestItem>> getLeaveRequests({
     String? status,
     String? classId,
+    String? sessionId,
   }) async {
     final query = <String, dynamic>{
       if (status != null && status.isNotEmpty) 'status': status,
       if (classId != null && classId.isNotEmpty) 'class_id': classId,
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
     };
     final data = await _request<List<dynamic>>(
       () => _dio.get<dynamic>('/leave-requests', queryParameters: query),
@@ -532,6 +542,40 @@ class ApiClient {
     return data
         .map((item) => LeaveRequestItem.fromJson(item as Map<String, dynamic>))
         .toList();
+  }
+
+  Future<List<UnlockRequestItem>> getUnlockRequests({String? status}) async {
+    final query = <String, dynamic>{
+      if (status != null && status.isNotEmpty) 'status': status,
+    };
+    final data = await _request<List<dynamic>>(
+      () => _dio.get<dynamic>(
+        '/teacher/unlock-requests',
+        queryParameters: query.isEmpty ? null : query,
+      ),
+    );
+    return data
+        .map((item) => UnlockRequestItem.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<UnlockRequestItem> submitUnlockRequest({
+    String? sessionId,
+    String? scheduleId,
+    String? sessionDate,
+    required String reason,
+  }) async {
+    final payload = <String, dynamic>{
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+      if (scheduleId != null && scheduleId.isNotEmpty) 'schedule_id': scheduleId,
+      if (sessionDate != null && sessionDate.isNotEmpty)
+        'session_date': sessionDate,
+      'reason': reason.trim(),
+    };
+    final data = await _request<Map<String, dynamic>>(
+      () => _dio.post<dynamic>('/teacher/unlock-requests', data: payload),
+    );
+    return UnlockRequestItem.fromJson(data);
   }
 
   Future<LeaveVerifyResult> verifyLeaveRequest({

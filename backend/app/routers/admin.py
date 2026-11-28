@@ -22,7 +22,11 @@ from app.models import (
     LeaveRequest,
     Parent,
     Schedule,
+    ScheduleSubstitution,
     SchoolClass,
+    SchoolHoliday,
+    SessionAuditLog,
+    SessionUnlockRequest,
     Student,
     SystemSetting,
     User,
@@ -47,6 +51,7 @@ from app.schemas import (
     ChatbotLogItem,
     ChatbotSimulateRequest,
     ClassDailyRecap,
+    DailyReconcileResultResponse,
     EvaluationDashboardResponse,
     FaceEmbeddingResponse,
     FaceEvaluationMetrics,
@@ -61,10 +66,19 @@ from app.schemas import (
     ParentUpdate,
     ScheduleCreate,
     ScheduleResponse,
+    ScheduleSubstitutionCreate,
+    ScheduleSubstitutionResponse,
     ScheduleUpdate,
     SchoolClassCreate,
     SchoolClassResponse,
     SchoolClassUpdate,
+    SchoolHolidayCreate,
+    SchoolHolidayResponse,
+    SchoolRulesSettingsResponse,
+    SchoolRulesSettingsUpdateRequest,
+    SessionAuditLogResponse,
+    SessionUnlockRequestResponse,
+    SessionUnlockReviewRequest,
     StudentCreate,
     StudentResponse,
     StudentUpdate,
@@ -80,6 +94,13 @@ from app.security import (
     require_staff,
 )
 from app.services.chatbot import ChatbotOrchestrator
+from app.services.school_rules import (
+    get_school_rules,
+    record_audit_log,
+    run_daily_end_of_day_notifications,
+    save_school_rules,
+    utc_now,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["admin"])
 
@@ -421,6 +442,7 @@ async def _query_students(
             parent_phone_wa=parent_phone_wa,
             is_active=student.is_active,
             face_count=int(face_count or 0),
+            last_notified_alfa_count=student.last_notified_alfa_count,
             created_at=student.created_at,
         )
         for student, class_name, parent_name, parent_phone_wa, face_count in rows
@@ -1859,3 +1881,504 @@ async def export_attendance_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="rekap-absensi.csv"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# School Operating Rules, Holidays, Substitutions (Inval), Unlock & Audit Logs
+# ---------------------------------------------------------------------------
+
+
+@router.get("/admin/settings/school-rules", response_model=SchoolRulesSettingsResponse)
+async def get_school_rules_setting(
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SchoolRulesSettingsResponse:
+    """Return active school schedule, gate window, and alfa escalation rules."""
+    rules = await get_school_rules(db)
+    return rules.to_response()
+
+
+@router.put("/admin/settings/school-rules", response_model=SchoolRulesSettingsResponse)
+async def update_school_rules_setting(
+    payload: SchoolRulesSettingsUpdateRequest,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SchoolRulesSettingsResponse:
+    """Update school active days, gate hours, lock behavior, and alfa notification settings."""
+    try:
+        rules = await save_school_rules(db, payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    return rules.to_response()
+
+
+@router.get("/admin/holidays", response_model=list[SchoolHolidayResponse])
+async def list_holidays(
+    _: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> list[SchoolHolidayResponse]:
+    """List registered school holidays ordered chronologically."""
+    rows = (
+        await db.scalars(select(SchoolHoliday).order_by(SchoolHoliday.holiday_date.asc()))
+    ).all()
+    return [
+        SchoolHolidayResponse(
+            id=row.id,
+            holiday_date=row.holiday_date,
+            title=row.title,
+            description=row.description,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post(
+    "/admin/holidays",
+    response_model=SchoolHolidayResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_holiday(
+    payload: SchoolHolidayCreate,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SchoolHolidayResponse:
+    """Register a school holiday / non-instructional date."""
+    existing = await db.scalar(
+        select(SchoolHoliday).where(SchoolHoliday.holiday_date == payload.holiday_date).limit(1)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Tanggal tersebut sudah terdaftar pada Kalender Libur.",
+        )
+    holiday = SchoolHoliday(
+        holiday_date=payload.holiday_date,
+        title=payload.title,
+        description=payload.description,
+    )
+    db.add(holiday)
+    await db.commit()
+    await db.refresh(holiday)
+    return SchoolHolidayResponse(
+        id=holiday.id,
+        holiday_date=holiday.holiday_date,
+        title=holiday.title,
+        description=holiday.description,
+        created_at=holiday.created_at,
+    )
+
+
+@router.delete("/admin/holidays/{holiday_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_holiday(
+    holiday_id: str,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Remove a registered school holiday."""
+    holiday = await _get_or_404(db, SchoolHoliday, holiday_id, "Hari libur tidak ditemukan.")
+    await db.delete(holiday)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/admin/substitutions", response_model=list[ScheduleSubstitutionResponse])
+async def list_substitutions(
+    sub_date: date | None = Query(default=None),
+    schedule_id: str | None = Query(default=None),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[ScheduleSubstitutionResponse]:
+    """List daily substitute teacher (inval) assignments."""
+    stmt = (
+        select(ScheduleSubstitution, Schedule, SchoolClass.name.label("class_name"))
+        .join(Schedule, ScheduleSubstitution.schedule_id == Schedule.id)
+        .join(SchoolClass, Schedule.class_id == SchoolClass.id)
+        .order_by(ScheduleSubstitution.sub_date.desc(), Schedule.start_time.asc())
+    )
+    if sub_date is not None:
+        stmt = stmt.where(ScheduleSubstitution.sub_date == sub_date)
+    if schedule_id is not None:
+        stmt = stmt.where(ScheduleSubstitution.schedule_id == schedule_id)
+
+    rows = (await db.execute(stmt)).all()
+    if not rows:
+        return []
+    teacher_ids = {
+        tid
+        for sub, _, _ in rows
+        for tid in (sub.original_teacher_id, sub.substitute_teacher_id)
+    }
+    users = (await db.scalars(select(User).where(User.id.in_(teacher_ids)))).all()
+    user_names = {u.id: u.name for u in users}
+
+    return [
+        ScheduleSubstitutionResponse(
+            id=sub.id,
+            schedule_id=sub.schedule_id,
+            class_id=sched.class_id,
+            class_name=class_name,
+            subject_name=sched.subject_name,
+            sub_date=sub.sub_date,
+            start_time=sched.start_time,
+            end_time=sched.end_time,
+            original_teacher_id=sub.original_teacher_id,
+            original_teacher_name=user_names.get(sub.original_teacher_id, "-"),
+            substitute_teacher_id=sub.substitute_teacher_id,
+            substitute_teacher_name=user_names.get(sub.substitute_teacher_id, "-"),
+            note=sub.note,
+            created_at=sub.created_at,
+        )
+        for sub, sched, class_name in rows
+    ]
+
+
+@router.post(
+    "/admin/substitutions",
+    response_model=ScheduleSubstitutionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_substitution(
+    payload: ScheduleSubstitutionCreate,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ScheduleSubstitutionResponse:
+    """Assign a substitute teacher (inval) to replace a teacher on one specific date."""
+    schedule = await _get_or_404(
+        db, Schedule, payload.schedule_id, "Jadwal pelajaran tidak ditemukan."
+    )
+    sub_teacher = await _validate_teacher_user(
+        db, payload.substitute_teacher_id, "Guru pengganti tidak ditemukan."
+    )
+    if schedule.day_of_week != payload.sub_date.isoweekday():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Tanggal pengganti tidak cocok dengan hari pada jadwal pelajaran tersebut.",
+        )
+    if sub_teacher.id == schedule.teacher_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Guru pengganti harus berbeda dengan guru pengampu utama.",
+        )
+
+    existing = await db.scalar(
+        select(ScheduleSubstitution).where(
+            ScheduleSubstitution.schedule_id == schedule.id,
+            ScheduleSubstitution.sub_date == payload.sub_date,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Jadwal pada tanggal tersebut sudah memiliki guru pengganti.",
+        )
+
+    # Check if substitute teacher already teaches another overlapping class on the same weekday/date
+    await _ensure_no_schedule_overlap(
+        db,
+        class_id=schedule.class_id,
+        teacher_id=sub_teacher.id,
+        day_of_week=schedule.day_of_week,
+        start_time=schedule.start_time,
+        end_time=schedule.end_time,
+        exclude_id=schedule.id,
+    )
+
+    sub = ScheduleSubstitution(
+        schedule_id=schedule.id,
+        original_teacher_id=schedule.teacher_id,
+        substitute_teacher_id=sub_teacher.id,
+        sub_date=payload.sub_date,
+        note=payload.note,
+        created_by=admin_user.id,
+    )
+    db.add(sub)
+    await db.commit()
+    await db.refresh(sub)
+
+    orig_teacher = await db.get(User, sub.original_teacher_id)
+    school_class = await db.get(SchoolClass, schedule.class_id)
+    return ScheduleSubstitutionResponse(
+        id=sub.id,
+        schedule_id=sub.schedule_id,
+        class_id=schedule.class_id,
+        class_name=school_class.name if school_class else "-",
+        subject_name=schedule.subject_name,
+        sub_date=sub.sub_date,
+        start_time=schedule.start_time,
+        end_time=schedule.end_time,
+        original_teacher_id=sub.original_teacher_id,
+        original_teacher_name=orig_teacher.name if orig_teacher else "-",
+        substitute_teacher_id=sub.substitute_teacher_id,
+        substitute_teacher_name=sub_teacher.name,
+        note=sub.note,
+        created_at=sub.created_at,
+    )
+
+
+@router.delete("/admin/substitutions/{sub_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_substitution(
+    sub_id: str,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Remove a daily substitute teacher assignment."""
+    sub = await _get_or_404(
+        db, ScheduleSubstitution, sub_id, "Penugasan guru pengganti tidak ditemukan."
+    )
+    await db.delete(sub)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/admin/unlock-requests", response_model=list[SessionUnlockRequestResponse])
+async def list_unlock_requests(
+    status_filter: Literal["pending", "approved", "rejected"] | None = Query(
+        default=None, alias="status"
+    ),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[SessionUnlockRequestResponse]:
+    """List teacher unlock/reopen requests ordered newest first."""
+    stmt = (
+        select(
+            SessionUnlockRequest,
+            Schedule.subject_name.label("subject_name"),
+            SchoolClass.name.label("class_name"),
+        )
+        .outerjoin(Schedule, SessionUnlockRequest.schedule_id == Schedule.id)
+        .outerjoin(SchoolClass, Schedule.class_id == SchoolClass.id)
+        .order_by(SessionUnlockRequest.created_at.desc())
+    )
+    if status_filter is not None:
+        stmt = stmt.where(SessionUnlockRequest.status == status_filter)
+
+    rows = (await db.execute(stmt)).all()
+    if not rows:
+        return []
+    user_ids = {
+        uid
+        for req, _, _ in rows
+        for uid in (req.teacher_id, req.reviewed_by)
+        if uid is not None
+    }
+    session_ids = {req.session_id for req, _, _ in rows if req.session_id is not None}
+    users = (await db.scalars(select(User).where(User.id.in_(user_ids)))).all()
+    user_names = {u.id: u.name for u in users}
+
+    session_meta: dict[str, tuple[str | None, str | None]] = {}
+    if session_ids:
+        sess_rows = (
+            await db.execute(
+                select(
+                    AttendanceSession.id,
+                    SchoolClass.name.label("class_name"),
+                    Schedule.subject_name.label("subject_name"),
+                )
+                .outerjoin(SchoolClass, AttendanceSession.class_id == SchoolClass.id)
+                .outerjoin(Schedule, AttendanceSession.schedule_id == Schedule.id)
+                .where(AttendanceSession.id.in_(session_ids))
+            )
+        ).all()
+        session_meta = {sid: (cname, sname) for sid, cname, sname in sess_rows}
+
+    items: list[SessionUnlockRequestResponse] = []
+    for req, sched_subj, sched_class in rows:
+        sess_cname, sess_sname = session_meta.get(req.session_id or "", (None, None))
+        items.append(
+            SessionUnlockRequestResponse(
+                id=req.id,
+                session_id=req.session_id,
+                schedule_id=req.schedule_id,
+                class_name=sched_class or sess_cname,
+                subject_name=sched_subj or sess_sname,
+                session_date=req.session_date,
+                teacher_id=req.teacher_id,
+                teacher_name=user_names.get(req.teacher_id, "-"),
+                reason=req.reason,
+                status=req.status,
+                reviewed_by=req.reviewed_by,
+                reviewed_by_name=(
+                    user_names.get(req.reviewed_by) if req.reviewed_by else None
+                ),
+                reviewed_at=req.reviewed_at,
+                admin_note=req.admin_note,
+                unlock_expires_at=req.unlock_expires_at,
+                created_at=req.created_at,
+            )
+        )
+    return items
+
+
+@router.patch(
+    "/admin/unlock-requests/{request_id}",
+    response_model=SessionUnlockRequestResponse,
+)
+async def review_unlock_request(
+    request_id: str,
+    payload: SessionUnlockReviewRequest,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SessionUnlockRequestResponse:
+    """Approve or reject a teacher's request to unlock/reopen a locked session."""
+    req = await _get_or_404(
+        db,
+        SessionUnlockRequest,
+        request_id,
+        "Permintaan buka kunci tidak ditemukan.",
+    )
+    if req.status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Permintaan buka kunci ini sudah diproses sebelumnya.",
+        )
+
+    rules = await get_school_rules(db)
+    now_utc = utc_now()
+    req.status = payload.decision
+    req.reviewed_by = admin_user.id
+    req.reviewed_at = now_utc
+    req.admin_note = payload.admin_note
+
+    if payload.decision == "approved":
+        minutes = payload.unlock_minutes or rules.unlock_window_minutes
+        expires_at = now_utc + timedelta(minutes=minutes)
+        req.unlock_expires_at = expires_at
+
+        session_row: AttendanceSession | None = (
+            await db.get(AttendanceSession, req.session_id)
+            if req.session_id is not None
+            else None
+        )
+        if session_row is None and req.schedule_id is not None:
+            session_row = await db.scalar(
+                select(AttendanceSession).where(
+                    AttendanceSession.schedule_id == req.schedule_id,
+                    AttendanceSession.session_date == req.session_date,
+                )
+            )
+            if session_row is None:
+                sched = await _get_or_404(
+                    db, Schedule, req.schedule_id, "Jadwal pelajaran tidak ditemukan."
+                )
+                session_row = AttendanceSession(
+                    class_id=sched.class_id,
+                    teacher_id=req.teacher_id,
+                    schedule_id=sched.id,
+                    session_type="subject",
+                    session_date=req.session_date,
+                    expected_start_time=sched.start_time,
+                    late_tolerance_minutes=sched.late_tolerance_minutes,
+                    status="open",
+                    unlocked_until=expires_at,
+                )
+                db.add(session_row)
+                await db.flush()
+            req.session_id = session_row.id
+
+        if session_row is not None:
+            prev_status = session_row.status
+            session_row.status = "open"
+            session_row.closed_at = None
+            session_row.unlocked_until = expires_at
+            await record_audit_log(
+                db,
+                session_id=session_row.id,
+                schedule_id=req.schedule_id or session_row.schedule_id,
+                actor_user_id=admin_user.id,
+                actor_name=admin_user.name,
+                actor_role=admin_user.role,
+                action="unlock_approved",
+                reason=payload.admin_note or req.reason,
+                before_status=prev_status,
+                after_status="open",
+            )
+    else:
+        await record_audit_log(
+            db,
+            session_id=req.session_id,
+            schedule_id=req.schedule_id,
+            actor_user_id=admin_user.id,
+            actor_name=admin_user.name,
+            actor_role=admin_user.role,
+            action="unlock_rejected",
+            reason=payload.admin_note or req.reason,
+        )
+
+    await db.commit()
+    all_rows = await list_unlock_requests(status_filter=None, _=admin_user, db=db)
+    for item in all_rows:
+        if item.id == req.id:
+            return item
+    raise HTTPException(status_code=500, detail="Gagal memuat ulang permintaan buka kunci.")
+
+
+@router.get("/admin/audit-logs", response_model=list[SessionAuditLogResponse])
+async def list_session_audit_logs(
+    session_id: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[SessionAuditLogResponse]:
+    """List session unlock & manual attendance modification audit logs."""
+    stmt = (
+        select(
+            SessionAuditLog,
+            SchoolClass.name.label("class_name"),
+            Schedule.subject_name.label("subject_name"),
+        )
+        .outerjoin(AttendanceSession, SessionAuditLog.session_id == AttendanceSession.id)
+        .outerjoin(
+            Schedule,
+            func.coalesce(SessionAuditLog.schedule_id, AttendanceSession.schedule_id)
+            == Schedule.id,
+        )
+        .outerjoin(SchoolClass, Schedule.class_id == SchoolClass.id)
+        .order_by(SessionAuditLog.created_at.desc())
+        .limit(limit)
+    )
+    if session_id is not None:
+        stmt = stmt.where(SessionAuditLog.session_id == session_id)
+
+    rows = (await db.execute(stmt)).all()
+    return [
+        SessionAuditLogResponse(
+            id=log.id,
+            session_id=log.session_id,
+            schedule_id=log.schedule_id,
+            class_name=c_name,
+            subject_name=s_name,
+            actor_user_id=log.actor_user_id,
+            actor_name=log.actor_name,
+            actor_role=log.actor_role,
+            action=log.action,
+            reason=log.reason,
+            target_student_id=log.target_student_id,
+            target_student_name=log.target_student_name,
+            before_status=log.before_status,
+            after_status=log.after_status,
+            created_at=log.created_at,
+        )
+        for log, c_name, s_name in rows
+    ]
+
+
+@router.post("/admin/reconcile-daily", response_model=DailyReconcileResultResponse)
+async def trigger_daily_reconcile(
+    target_date: date | None = Query(default=None),
+    force: bool = Query(default=False),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    whatsapp_provider: WhatsAppProvider = Depends(get_whatsapp_provider),
+) -> DailyReconcileResultResponse:
+    """Manually trigger or test the end-of-day absent / missed-gate / alfa alert job."""
+    result = await run_daily_end_of_day_notifications(
+        db,
+        whatsapp_provider,
+        target_date=target_date,
+        force=force,
+    )
+    return DailyReconcileResultResponse(**result)

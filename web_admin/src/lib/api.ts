@@ -911,3 +911,221 @@ export async function getLeaveRequests(
     method: "GET",
   });
 }
+
+// ---------------------------------------------------------------------------
+// School Rules, Holidays, Substitutions, Unlock Requests & Audit Logs
+// ---------------------------------------------------------------------------
+
+export interface SchoolRulesSettings {
+  school_active_days: number[];
+  gate_in_start_time: string;
+  gate_in_end_time: string;
+  enable_gate_out: boolean;
+  enforce_schedule_time_window: boolean;
+  unlock_window_minutes: number;
+  alfa_count_mode: "daily" | "subject";
+  alfa_warning_thresholds: number[];
+  daily_reconcile_time: string;
+}
+
+export type SchoolRulesUpdateRequest = Partial<SchoolRulesSettings>;
+
+export interface SchoolHoliday {
+  id: string;
+  holiday_date: string;
+  title: string;
+  description: string | null;
+  created_at: string;
+}
+
+export interface SchoolHolidayCreate {
+  holiday_date: string;
+  title: string;
+  description?: string | null;
+}
+
+export interface ScheduleSubstitution {
+  id: string;
+  schedule_id: string;
+  class_id: string;
+  class_name: string;
+  subject_name: string;
+  sub_date: string;
+  start_time: string;
+  end_time: string;
+  original_teacher_id: string;
+  original_teacher_name: string;
+  substitute_teacher_id: string;
+  substitute_teacher_name: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface ScheduleSubstitutionCreate {
+  schedule_id: string;
+  substitute_teacher_id: string;
+  sub_date: string;
+  note?: string | null;
+}
+
+export interface SessionUnlockRequestItem {
+  id: string;
+  session_id: string | null;
+  schedule_id: string | null;
+  class_name: string | null;
+  subject_name: string | null;
+  session_date: string;
+  teacher_id: string;
+  teacher_name: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | string;
+  reviewed_by: string | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  admin_note: string | null;
+  unlock_expires_at: string | null;
+  created_at: string;
+}
+
+export interface SessionUnlockReviewRequest {
+  decision: "approved" | "rejected";
+  admin_note?: string | null;
+  unlock_minutes?: number | null;
+}
+
+export interface SessionAuditLogItem {
+  id: string;
+  session_id: string | null;
+  schedule_id: string | null;
+  class_name: string | null;
+  subject_name: string | null;
+  actor_user_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  reason: string | null;
+  target_student_id: string | null;
+  target_student_name: string | null;
+  before_status: string | null;
+  after_status: string | null;
+  created_at: string;
+}
+
+export interface DailyReconcileResult {
+  target_date: string;
+  skipped_reason: string | null;
+  auto_closed_sessions: number;
+  absent_alerts_sent: number;
+  missed_gate_alerts_sent: number;
+  alfa_warning_alerts_sent: number;
+}
+
+export async function getSchoolRules(): Promise<SchoolRulesSettings> {
+  return apiRequest<SchoolRulesSettings>("/admin/settings/school-rules", {
+    method: "GET",
+  });
+}
+
+export async function updateSchoolRules(
+  payload: SchoolRulesUpdateRequest
+): Promise<SchoolRulesSettings> {
+  return apiRequest<SchoolRulesSettings>("/admin/settings/school-rules", {
+    method: "PUT",
+    body: payload,
+  });
+}
+
+export async function getHolidays(): Promise<SchoolHoliday[]> {
+  return apiRequest<SchoolHoliday[]>("/admin/holidays", { method: "GET" });
+}
+
+export async function createHoliday(
+  payload: SchoolHolidayCreate
+): Promise<SchoolHoliday> {
+  return apiRequest<SchoolHoliday>("/admin/holidays", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function deleteHoliday(holidayId: string): Promise<void> {
+  return apiRequest<void>(`/admin/holidays/${encodeURIComponent(holidayId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getSubstitutions(filters?: {
+  sub_date?: string;
+  schedule_id?: string;
+}): Promise<ScheduleSubstitution[]> {
+  const params = new URLSearchParams();
+  if (filters?.sub_date) params.set("sub_date", filters.sub_date);
+  if (filters?.schedule_id) params.set("schedule_id", filters.schedule_id);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return apiRequest<ScheduleSubstitution[]>(`/admin/substitutions${qs}`, {
+    method: "GET",
+  });
+}
+
+export async function createSubstitution(
+  payload: ScheduleSubstitutionCreate
+): Promise<ScheduleSubstitution> {
+  return apiRequest<ScheduleSubstitution>("/admin/substitutions", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function deleteSubstitution(subId: string): Promise<void> {
+  return apiRequest<void>(`/admin/substitutions/${encodeURIComponent(subId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getAdminUnlockRequests(
+  statusFilter?: "pending" | "approved" | "rejected"
+): Promise<SessionUnlockRequestItem[]> {
+  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  return apiRequest<SessionUnlockRequestItem[]>(`/admin/unlock-requests${qs}`, {
+    method: "GET",
+  });
+}
+
+export async function reviewAdminUnlockRequest(
+  requestId: string,
+  payload: SessionUnlockReviewRequest
+): Promise<SessionUnlockRequestItem> {
+  return apiRequest<SessionUnlockRequestItem>(
+    `/admin/unlock-requests/${encodeURIComponent(requestId)}`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export async function getAdminAuditLogs(params?: {
+  session_id?: string;
+  limit?: number;
+}): Promise<SessionAuditLogItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.session_id) qs.set("session_id", params.session_id);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const queryStr = qs.toString() ? `?${qs.toString()}` : "";
+  return apiRequest<SessionAuditLogItem[]>(`/admin/audit-logs${queryStr}`, {
+    method: "GET",
+  });
+}
+
+export async function triggerDailyReconcile(params?: {
+  target_date?: string;
+  force?: boolean;
+}): Promise<DailyReconcileResult> {
+  const qs = new URLSearchParams();
+  if (params?.target_date) qs.set("target_date", params.target_date);
+  if (params?.force !== undefined) qs.set("force", String(params.force));
+  const queryStr = qs.toString() ? `?${qs.toString()}` : "";
+  return apiRequest<DailyReconcileResult>(`/admin/reconcile-daily${queryStr}`, {
+    method: "POST",
+  });
+}

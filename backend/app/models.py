@@ -112,6 +112,7 @@ class Student(Base):
         String(36), ForeignKey("parents.id"), nullable=False, index=True
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_notified_alfa_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
     )
@@ -204,6 +205,9 @@ class AttendanceSession(Base):
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="open", nullable=False)
+    unlocked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     school_class: Mapped["SchoolClass | None"] = relationship("SchoolClass")
     teacher: Mapped["User"] = relationship("User", back_populates="sessions")
@@ -333,4 +337,136 @@ class SystemSetting(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, onupdate=_utc_now, nullable=False
+    )
+
+
+class SchoolHoliday(Base):
+    """School holiday / non-instructional date skipped by schedules and daily cron jobs."""
+
+    __tablename__ = "school_holidays"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    holiday_date: Mapped[date] = mapped_column(Date, unique=True, nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+
+class ScheduleSubstitution(Base):
+    """Daily substitute teacher (inval) assignment overriding a weekly schedule for one date."""
+
+    __tablename__ = "schedule_substitutions"
+    __table_args__ = (
+        UniqueConstraint("schedule_id", "sub_date", name="uq_substitution_schedule_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    schedule_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("schedules.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    original_teacher_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False, index=True
+    )
+    substitute_teacher_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False, index=True
+    )
+    sub_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+    schedule: Mapped["Schedule"] = relationship("Schedule")
+    original_teacher: Mapped["User"] = relationship(
+        "User", foreign_keys=[original_teacher_id]
+    )
+    substitute_teacher: Mapped["User"] = relationship(
+        "User", foreign_keys=[substitute_teacher_id]
+    )
+
+
+class SessionUnlockRequest(Base):
+    """Teacher request to unlock/open a locked or expired attendance session via Admin approval."""
+
+    __tablename__ = "session_unlock_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("attendance_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    schedule_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("schedules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    session_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    teacher_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False, index=True
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unlock_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+
+class SessionAuditLog(Base):
+    """Audit trail recording session unlock approvals and manual post-lock attendance changes."""
+
+    __tablename__ = "session_audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("attendance_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    schedule_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("schedules.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(20), nullable=False)
+    action: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_student_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("students.id", ondelete="SET NULL"), nullable=True
+    )
+    target_student_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    before_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    after_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False, index=True
+    )
+
+
+class DailyParentAlertLog(Base):
+    """Idempotency log preventing duplicate end-of-day or threshold WhatsApp alerts."""
+
+    __tablename__ = "daily_parent_alert_logs"
+    __table_args__ = (
+        UniqueConstraint("student_id", "alert_date", "alert_type", name="uq_daily_parent_alert"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    student_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    alert_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    alert_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    message_preview: Mapped[str] = mapped_column(Text, nullable=False)
+    wa_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
     )

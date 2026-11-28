@@ -31,6 +31,7 @@ class SessionDetailScreen extends StatefulWidget {
 
 class _SessionDetailScreenState extends State<SessionDetailScreen> {
   SessionDetail? _detail;
+  List<LeaveRequestItem> _pendingLeaves = const [];
   bool _isLoading = true;
   bool _isMutating = false;
   String? _errorMessage;
@@ -52,11 +53,23 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
     try {
       final detail = await widget.apiClient.getSessionDetail(widget.sessionId);
+      List<LeaveRequestItem> scopedLeaves = const [];
+      if (detail.classId != null) {
+        try {
+          scopedLeaves = await widget.apiClient.getLeaveRequests(
+            status: 'pending',
+            sessionId: widget.sessionId,
+          );
+        } catch (_) {
+          scopedLeaves = const [];
+        }
+      }
       if (!mounted) return;
       final stillHasWaFailed =
           detail.students.any((student) => student.waStatus == 'failed');
       setState(() {
         _detail = detail;
+        _pendingLeaves = scopedLeaves;
         if (_statusFilter == 'wa_failed' && !stillHasWaFailed) {
           _statusFilter = 'all';
         }
@@ -133,11 +146,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     final detail = _detail;
     if (detail == null || _isMutating) return;
 
-    final hasPin = await KioskPinSetupDialog.ensureKioskPin(
-      context,
-      widget.apiClient,
-    );
-    if (!hasPin || !mounted) return;
+    final requiresPin = detail.sessionType != 'subject';
+    if (requiresPin) {
+      final hasPin = await KioskPinSetupDialog.ensureKioskPin(
+        context,
+        widget.apiClient,
+      );
+      if (!hasPin || !mounted) return;
+    }
 
     List<StudentAttendanceItem> candidates = detail.students;
     if (detail.classId == null) {
@@ -182,15 +198,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
     if (selection == null || !mounted) return;
 
-    final pinPrompt = widget.pinPromptBuilder ?? _defaultPinPrompt;
-    final pin = await pinPrompt(
-      context,
-      title: 'Konfirmasi Absen Manual',
-      subtitle:
-          'Masukkan PIN Guru untuk mencatat status "${AppFormatters.attendanceStatusLabel(selection.status)}" bagi ${selection.studentName}.',
-      confirmLabel: 'Konfirmasi Absen Manual',
-    );
-    if (pin == null || pin.isEmpty || !mounted) return;
+    String? pin;
+    if (requiresPin) {
+      final pinPrompt = widget.pinPromptBuilder ?? _defaultPinPrompt;
+      pin = await pinPrompt(
+        context,
+        title: 'Konfirmasi Absen Manual',
+        subtitle:
+            'Masukkan PIN Guru untuk mencatat status "${AppFormatters.attendanceStatusLabel(selection.status)}" bagi ${selection.studentName}.',
+        confirmLabel: 'Konfirmasi Absen Manual',
+      );
+      if (pin == null || pin.isEmpty || !mounted) return;
+    }
 
     setState(() => _isMutating = true);
     try {
@@ -210,6 +229,122 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     } catch (exc) {
       if (!mounted) return;
       _showSnackBar('Gagal menyimpan presensi manual: $exc', isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  Future<void> _submitQuickSubjectAttendance(
+    StudentAttendanceItem student,
+    String status,
+  ) async {
+    final detail = _detail;
+    if (detail == null || _isMutating || !detail.isOpen) return;
+
+    setState(() => _isMutating = true);
+    try {
+      final result = await widget.apiClient.submitManualAttendance(
+        sessionId: detail.id,
+        studentId: student.studentId,
+        status: status,
+        kioskPin: null,
+        notifyWa: true,
+      );
+      if (!mounted) return;
+      _showSnackBar(result.message);
+      await _loadSessionDetail();
+    } on ApiException catch (exc) {
+      if (!mounted) return;
+      _showSnackBar(exc.message, isError: true);
+    } catch (exc) {
+      if (!mounted) return;
+      _showSnackBar('Gagal menyimpan presensi: $exc', isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  Future<void> _handleVerifyLeave(
+    LeaveRequestItem leave,
+    String decision,
+  ) async {
+    if (_isMutating) return;
+    final isApprove = decision == 'approved';
+
+    final resultDialog = await showDialog<({bool confirmed, String note})>(
+      context: context,
+      builder: (dialogContext) => _ReasonPromptDialog(
+        title: isApprove ? 'Setujui Izin / Sakit' : 'Tolak Izin / Sakit',
+        headerText:
+            '${leave.studentName} (${leave.className}) — ${leave.requestType == 'sick' ? 'Sakit' : 'Izin'}',
+        subtitleText: leave.reason,
+        fieldLabel: 'Catatan Guru (opsional)',
+        fieldHint: 'Misal: Surat dokter sudah diterima',
+        confirmLabel: isApprove ? 'Setujui & Sinkronkan' : 'Tolak',
+        confirmColor: isApprove ? AppColors.success : AppColors.danger,
+        requireMinLength: false,
+      ),
+    );
+
+    if (resultDialog == null || !resultDialog.confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
+    try {
+      final result = await widget.apiClient.verifyLeaveRequest(
+        leaveId: leave.id,
+        decision: decision,
+        note: resultDialog.note.isEmpty ? null : resultDialog.note,
+      );
+      if (!mounted) return;
+      _showSnackBar(result.message);
+      await _loadSessionDetail();
+    } on ApiException catch (exc) {
+      if (!mounted) return;
+      _showSnackBar(exc.message, isError: true);
+    } catch (exc) {
+      if (!mounted) return;
+      _showSnackBar('Gagal memverifikasi izin: $exc', isError: true);
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  Future<void> _openUnlockRequestDialog(SessionDetail detail) async {
+    final resultDialog = await showDialog<({bool confirmed, String note})>(
+      context: context,
+      builder: (dialogContext) => _ReasonPromptDialog(
+        title: 'Ajukan Buka Kunci Sesi',
+        subtitleText:
+            'Sesi "${detail.displayTitle}" sudah tertutup. Kirim permintaan izin edit/presensi ke Admin.',
+        fieldLabel: 'Alasan buka kunci',
+        fieldHint: 'Contoh: Gangguan sinyal di kelas saat jam mulai',
+        confirmLabel: 'Kirim Permintaan',
+        requireMinLength: true,
+      ),
+    );
+
+    if (resultDialog == null || !resultDialog.confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
+    try {
+      await widget.apiClient.submitUnlockRequest(
+        sessionId: detail.id,
+        reason: resultDialog.note,
+      );
+      if (!mounted) return;
+      _showSnackBar('Permintaan buka kunci berhasil dikirim ke Admin.');
+    } on ApiException catch (exc) {
+      if (!mounted) return;
+      _showSnackBar(exc.message, isError: true);
+    } catch (exc) {
+      if (!mounted) return;
+      _showSnackBar('Gagal mengirim permintaan buka kunci: $exc', isError: true);
     } finally {
       if (mounted) {
         setState(() => _isMutating = false);
@@ -359,7 +494,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                     children: [
                       _buildSessionHeaderCard(detail),
                       const SizedBox(height: 14),
-                      _buildKioskCtaButton(detail),
+                      if (detail.sessionType != 'subject')
+                        _buildKioskCtaButton(detail)
+                      else
+                        _buildSubjectModeBanner(detail),
+                      if (_pendingLeaves.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        _buildScopedLeavesSection(),
+                      ],
                       const SizedBox(height: 14),
                       _buildSummaryStrip(detail.summary),
                       const SizedBox(height: 14),
@@ -369,7 +511,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                     ],
                   ),
                 ),
-      bottomNavigationBar: detail == null || !detail.isOpen
+      bottomNavigationBar: detail == null
           ? null
           : SafeArea(
               child: Container(
@@ -378,33 +520,56 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
                   color: AppColors.card,
                   border: Border(top: BorderSide(color: AppColors.border)),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            _isMutating ? null : () => _openManualAttendanceModal(),
-                        icon: const Icon(Icons.edit_note_rounded, size: 20),
-                        label: const Text('Input Manual (PIN)'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.danger,
+                child: detail.isOpen
+                    ? Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _isMutating
+                                  ? null
+                                  : () => _openManualAttendanceModal(),
+                              icon: const Icon(Icons.edit_note_rounded, size: 20),
+                              label: Text(
+                                detail.sessionType == 'subject'
+                                    ? 'Input Manual'
+                                    : 'Input Manual (PIN)',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.danger,
+                              ),
+                              onPressed:
+                                  _isMutating ? null : _confirmCloseSession,
+                              icon: const Icon(
+                                Icons.lock_clock_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                detail.classId == null
+                                    ? 'Tutup Sesi Gerbang'
+                                    : 'Tutup Sesi Kelas',
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.warning,
+                          ),
+                          onPressed: _isMutating
+                              ? null
+                              : () => _openUnlockRequestDialog(detail),
+                          icon: const Icon(Icons.lock_open_rounded, size: 18),
+                          label: const Text('Ajukan Buka Kunci ke Admin'),
                         ),
-                        onPressed: _isMutating ? null : _confirmCloseSession,
-                        icon: const Icon(Icons.lock_clock_outlined, size: 18),
-                        label: Text(
-                          detail.classId == null
-                              ? 'Tutup Sesi Gerbang'
-                              : 'Tutup Sesi Kelas',
-                        ),
                       ),
-                    ),
-                  ],
-                ),
               ),
             ),
     );
@@ -518,6 +683,158 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           'Mulai Scan Wajah →',
           style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
         ),
+      ),
+    );
+  }
+
+  Widget _buildSubjectModeBanner(SessionDetail detail) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.primaryTint,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.fact_check_outlined,
+            size: 20,
+            color: AppColors.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              detail.isOpen
+                  ? 'Presensi Mata Pelajaran: ketuk status kehadiran langsung di kartu siswa tanpa PIN. Scan wajah hanya digunakan di Gerbang Masuk pagi.'
+                  : 'Sesi Mata Pelajaran sudah ditutup dan tidak dapat diubah tanpa izin buka kunci dari Admin.',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScopedLeavesSection() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.warningTint,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.mark_email_unread_outlined,
+                size: 18,
+                color: AppColors.warning,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Verifikasi Izin / Sakit Kelas Ini (${_pendingLeaves.length})',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ..._pendingLeaves.map(
+            (leave) => Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${leave.studentName} (${leave.requestType == 'sick' ? 'Sakit' : 'Izin'})',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${leave.startDate} s/d ${leave.endDate}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    leave.reason,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton(
+                        onPressed: _isMutating
+                            ? null
+                            : () => _handleVerifyLeave(leave, 'rejected'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: const BorderSide(color: AppColors.danger),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                        ),
+                        child: const Text('Tolak'),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: _isMutating
+                            ? null
+                            : () => _handleVerifyLeave(leave, 'approved'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.success,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                        ),
+                        child: const Text('Setujui'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -649,9 +966,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               item: student,
               showClassName: detail.classId == null,
               isSessionOpen: detail.isOpen,
+              isMutating: _isMutating,
+              showQuickStatusPills:
+                  detail.isOpen && detail.sessionType == 'subject',
               isResending: student.attendanceId != null &&
                   _resendingIds.contains(student.attendanceId),
               onResendWa: () => _resendWa(student),
+              onQuickStatusTap: detail.isOpen && detail.sessionType == 'subject'
+                  ? (status) => _submitQuickSubjectAttendance(student, status)
+                  : null,
               onTapManual: detail.isOpen
                   ? () => _openManualAttendanceModal(presetStudent: student)
                   : null,
@@ -742,6 +1065,9 @@ class _StudentAttendanceTile extends StatelessWidget {
     required this.isSessionOpen,
     required this.isResending,
     required this.onResendWa,
+    this.isMutating = false,
+    this.showQuickStatusPills = false,
+    this.onQuickStatusTap,
     this.onTapManual,
   });
 
@@ -749,6 +1075,9 @@ class _StudentAttendanceTile extends StatelessWidget {
   final bool showClassName;
   final bool isSessionOpen;
   final bool isResending;
+  final bool isMutating;
+  final bool showQuickStatusPills;
+  final ValueChanged<String>? onQuickStatusTap;
   final VoidCallback onResendWa;
   final VoidCallback? onTapManual;
 
@@ -848,6 +1177,39 @@ class _StudentAttendanceTile extends StatelessWidget {
                 ),
               ],
             ),
+            if (showQuickStatusPills && onQuickStatusTap != null) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final opt in const [
+                    (key: 'present', label: 'Hadir'),
+                    (key: 'late', label: 'Telat'),
+                    (key: 'permit', label: 'Izin'),
+                    (key: 'sick', label: 'Sakit'),
+                    (key: 'absent', label: 'Alfa'),
+                  ])
+                    ChoiceChip(
+                      label: Text(opt.label),
+                      selected: item.status == opt.key,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      labelStyle: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: item.status == opt.key
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
+                      ),
+                      selectedColor: AppColors.primaryTint,
+                      onSelected: isMutating
+                          ? null
+                          : (_) => onQuickStatusTap!(opt.key),
+                    ),
+                ],
+              ),
+            ],
             if (item.waStatus != null) ...[
               const SizedBox(height: 10),
               Row(
@@ -945,5 +1307,95 @@ class _StudentAttendanceTile extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: AppColors.textMuted),
         );
     }
+  }
+}
+
+class _ReasonPromptDialog extends StatefulWidget {
+  const _ReasonPromptDialog({
+    required this.title,
+    this.headerText,
+    required this.subtitleText,
+    required this.fieldLabel,
+    required this.fieldHint,
+    required this.confirmLabel,
+    this.confirmColor,
+    required this.requireMinLength,
+  });
+
+  final String title;
+  final String? headerText;
+  final String subtitleText;
+  final String fieldLabel;
+  final String fieldHint;
+  final String confirmLabel;
+  final Color? confirmColor;
+  final bool requireMinLength;
+
+  @override
+  State<_ReasonPromptDialog> createState() => _ReasonPromptDialogState();
+}
+
+class _ReasonPromptDialogState extends State<_ReasonPromptDialog> {
+  final _controller = TextEditingController();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.headerText != null) ...[
+            Text(
+              widget.headerText!,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+          ],
+          Text(
+            widget.subtitleText,
+            style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _controller,
+            maxLines: widget.requireMinLength ? 3 : 2,
+            decoration: InputDecoration(
+              labelText: widget.fieldLabel,
+              hintText: widget.fieldHint,
+              errorText: _validationError,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          style: widget.confirmColor != null
+              ? ElevatedButton.styleFrom(backgroundColor: widget.confirmColor)
+              : null,
+          onPressed: () {
+            final text = _controller.text.trim();
+            if (widget.requireMinLength && text.length < 3) {
+              setState(() => _validationError = 'Alasan minimal 3 karakter.');
+              return;
+            }
+            Navigator.of(context).pop((confirmed: true, note: text));
+          },
+          child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
   }
 }

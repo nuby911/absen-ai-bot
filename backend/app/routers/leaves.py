@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Literal
 
@@ -13,6 +13,8 @@ from app.models import (
     AttendanceSession,
     LeaveRequest,
     Parent,
+    Schedule,
+    ScheduleSubstitution,
     SchoolClass,
     Student,
     User,
@@ -135,16 +137,84 @@ def _to_leave_response(
     )
 
 
+async def _teacher_taught_dates_by_class(
+    db: AsyncSession,
+    teacher_id: str,
+) -> tuple[dict[str, list[Schedule]], set[tuple[str, date]], set[tuple[str, date]]]:
+    """Return `(own_weekdays_by_class, subs_override_by_class_date)` for scoped leave filtering.
+
+    Note: A schedule substituted *away* from `teacher_id` on date `d` is excluded,
+    while a schedule substituted *to* `teacher_id` on date `d` is granted.
+    """
+    all_scheds = (
+        await db.scalars(
+            select(Schedule).where(Schedule.teacher_id == teacher_id)
+        )
+    ).all()
+    own_sched_ids = [s.id for s in all_scheds]
+
+    subs_to_me = (
+        await db.execute(
+            select(ScheduleSubstitution, Schedule.class_id)
+            .join(Schedule, ScheduleSubstitution.schedule_id == Schedule.id)
+            .where(ScheduleSubstitution.substitute_teacher_id == teacher_id)
+        )
+    ).all()
+
+    subs_away_rows = (
+        await db.scalars(
+            select(ScheduleSubstitution).where(
+                ScheduleSubstitution.original_teacher_id == teacher_id,
+                ScheduleSubstitution.schedule_id.in_(own_sched_ids)
+                if own_sched_ids
+                else ScheduleSubstitution.id == "",
+            )
+        )
+    ).all()
+    subs_away_by_sched_date = {(s.schedule_id, s.sub_date) for s in subs_away_rows}
+
+    class_scheds: dict[str, list[Schedule]] = {}
+    for sched in all_scheds:
+        class_scheds.setdefault(sched.class_id, []).append(sched)
+
+    subs_to_me_by_class_date: set[tuple[str, date]] = {
+        (cls_id, sub.sub_date) for sub, cls_id in subs_to_me
+    }
+    return class_scheds, subs_away_by_sched_date, subs_to_me_by_class_date
+
+
+def _teacher_teaches_class_in_range(
+    class_id: str,
+    start_date: date,
+    end_date: date,
+    class_scheds: dict[str, list[Schedule]],
+    subs_away_by_sched_date: set[tuple[str, date]],
+    subs_to_me_by_class_date: set[tuple[str, date]],
+) -> bool:
+    scheds = class_scheds.get(class_id, [])
+    span = min(31, max(0, (end_date - start_date).days) + 1)
+    for offset in range(span):
+        target_d = start_date + timedelta(days=offset)
+        if (class_id, target_d) in subs_to_me_by_class_date:
+            return True
+        dow = target_d.isoweekday()
+        for sched in scheds:
+            if sched.day_of_week == dow and (sched.id, target_d) not in subs_away_by_sched_date:
+                return True
+    return False
+
+
 @router.get("/leave-requests", response_model=list[LeaveRequestResponse])
 async def list_leave_requests(
     status_filter: Literal["pending", "approved", "rejected"] | None = Query(
         default=None, alias="status"
     ),
     class_id: str | None = Query(default=None),
+    session_id: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeaveRequestResponse]:
-    """List student leave requests enriched with student, class, parent, and verifier details."""
+    """List student leave requests; for teachers, scope strictly to classes they teach on those dates."""
     if current_user.role not in {"admin", "teacher"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -171,7 +241,38 @@ async def list_leave_requests(
     if class_id is not None:
         stmt = stmt.where(Student.class_id == class_id)
 
+    if session_id is not None:
+        session_row = await db.get(AttendanceSession, session_id)
+        if session_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Sesi presensi tidak ditemukan.",
+            )
+        if session_row.class_id is not None:
+            stmt = stmt.where(Student.class_id == session_row.class_id)
+        stmt = stmt.where(
+            LeaveRequest.start_date <= session_row.session_date,
+            LeaveRequest.end_date >= session_row.session_date,
+        )
+
     rows = (await db.execute(stmt)).all()
+    if current_user.role == "teacher":
+        class_scheds, subs_away, subs_to_me = await _teacher_taught_dates_by_class(
+            db, current_user.id
+        )
+        rows = [
+            row
+            for row in rows
+            if _teacher_teaches_class_in_range(
+                row[2].id,
+                row[0].start_date,
+                row[0].end_date,
+                class_scheds,
+                subs_away,
+                subs_to_me,
+            )
+        ]
+
     return [
         _to_leave_response(leave_req, student, school_class, parent, verifier_name)
         for leave_req, student, school_class, parent, verifier_name in rows
@@ -203,6 +304,21 @@ async def verify_leave_request(
         )
 
     leave_req, student, school_class, parent = row
+    class_scheds, subs_away, subs_to_me = await _teacher_taught_dates_by_class(
+        db, current_user.id
+    )
+    if not _teacher_teaches_class_in_range(
+        school_class.id,
+        leave_req.start_date,
+        leave_req.end_date,
+        class_scheds,
+        subs_away,
+        subs_to_me,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Anda tidak memiliki jadwal mengajar di kelas siswa ini pada tanggal pengajuan izin.",
+        )
     if not student.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

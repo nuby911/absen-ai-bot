@@ -145,9 +145,17 @@ void main() {
 
     expect(find.text('Ibu Sari Wulandari, S.Pd'), findsOneWidget);
     expect(find.text('88%'), findsOneWidget);
-    expect(find.text('Pemrograman Mobile'), findsOneWidget);
-    expect(find.text('AKTIF'), findsOneWidget);
+    expect(find.text('Senin'), findsOneWidget);
+    expect(find.text('Sabtu'), findsOneWidget);
     expect(find.text('+ Buka Sesi Presensi Baru'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Pemrograman Mobile'),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Pemrograman Mobile'), findsOneWidget);
+    expect(find.text('AKTIF'), findsAtLeastNWidgets(1));
 
     await tester.scrollUntilVisible(
       find.text('Basis Data Lanjut'),
@@ -241,10 +249,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Mulai Scan Wajah →'), findsOneWidget);
+    expect(find.text('Mulai Scan Wajah →'), findsNothing);
     expect(find.text('Rubby Ibnu Anantara'), findsOneWidget);
     expect(find.text('WA Ortu ✓'), findsOneWidget);
-    expect(find.text('Input Manual (PIN)'), findsOneWidget);
+    expect(find.text('Input Manual'), findsOneWidget);
     expect(find.text('Tutup Sesi Kelas'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -658,13 +666,13 @@ void main() {
         if (options.path == '/sessions/sess-1') {
           return {
             'id': 'sess-1',
-            'class_id': 'cls-1',
-            'class_name': 'XI IPA 1',
+            'class_id': null,
+            'class_name': null,
             'teacher_id': 'tch-1',
             'teacher_name': 'Ibu Sari',
             'schedule_id': null,
-            'subject_name': 'Matematika',
-            'session_type': 'subject',
+            'subject_name': null,
+            'session_type': 'gate_in',
             'session_date': '2026-11-23',
             'expected_start_time': '07:30:00',
             'late_tolerance_minutes': 15,
@@ -981,6 +989,288 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sentPayload, {'pin': '5678', 'current_pin': '1234'});
+    },
+  );
+
+  testWidgets(
+    'HomeScreen day filter sends day_of_week, displays holiday banner and shared gate card, and pushes closed sessions to bottom',
+    (WidgetTester tester) async {
+      final requestedDays = <int?>[];
+
+      final apiClient = _createStubApiClient((options) {
+        if (options.path == '/teacher/dashboard') {
+          final dow = options.queryParameters['day_of_week'] as int?;
+          requestedDays.add(dow);
+          final selected = dow ?? 1;
+          return {
+            'teacher_name': 'Ibu Sari',
+            'today_date': '2026-11-23',
+            'school_active_days': [1, 2, 3, 4, 5, 6],
+            'selected_day_of_week': selected,
+            'selected_date': selected == 2 ? '2026-11-24' : '2026-11-23',
+            'is_holiday': selected == 2,
+            'holiday_title': selected == 2 ? 'Hari Guru Nasional' : null,
+            'gate_in_open_now': true,
+            'gate_in_window_text': '05:00 - 08:00 WIB',
+            'gate_in_session': {
+              'id': 'sess-gate-shared',
+              'class_id': null,
+              'class_name': null,
+              'teacher_id': 'tch-2',
+              'teacher_name': 'Pak Budi Piket',
+              'schedule_id': null,
+              'subject_name': null,
+              'session_type': 'gate_in',
+              'session_date': '2026-11-23',
+              'expected_start_time': '05:00:00',
+              'late_tolerance_minutes': 0,
+              'opened_at': '2026-11-23T00:00:00Z',
+              'closed_at': null,
+              'status': 'open',
+              'total_students': 10,
+              'present_count': 5,
+              'late_count': 0,
+              'permit_count': 0,
+              'sick_count': 0,
+              'absent_count': 0,
+              'unrecorded_count': 5,
+              'recorded_count': 5,
+            },
+            'stats': {
+              'present_rate': 80.0,
+              'present_count': 8,
+              'late_count': 0,
+              'pending_leaves_count': 0,
+            },
+            'sessions': [
+              {
+                'id': 'sess-closed-early',
+                'class_id': 'cls-1',
+                'class_name': 'XI IPA 1',
+                'teacher_id': 'tch-1',
+                'teacher_name': 'Ibu Sari',
+                'schedule_id': 'sch-closed',
+                'subject_name': 'Fisika Selesai',
+                'session_type': 'subject',
+                'session_date': '2026-11-23',
+                'expected_start_time': '07:00:00',
+                'late_tolerance_minutes': 15,
+                'opened_at': '2026-11-23T00:00:00Z',
+                'closed_at': '2026-11-23T01:30:00Z',
+                'status': 'closed',
+                'total_students': 20,
+                'present_count': 19,
+                'late_count': 1,
+                'permit_count': 0,
+                'sick_count': 0,
+                'absent_count': 0,
+                'unrecorded_count': 0,
+                'recorded_count': 20,
+              },
+            ],
+            'today_schedules': selected == 2
+                ? const <dynamic>[]
+                : [
+                    {
+                      'id': 'sch-openable',
+                      'class_id': 'cls-1',
+                      'class_name': 'XI IPA 1',
+                      'teacher_id': 'tch-1',
+                      'teacher_name': 'Ibu Sari',
+                      'subject_name': 'Matematika Aktif',
+                      'day_of_week': 1,
+                      'start_time': '09:00:00',
+                      'end_time': '10:30:00',
+                      'late_tolerance_minutes': 15,
+                      'can_open_now': true,
+                    },
+                  ],
+          };
+        }
+        return <String, dynamic>{};
+      });
+
+      const teacher = UserProfile(
+        id: 'tch-1',
+        name: 'Ibu Sari',
+        email: 'sari@sekolah.sch.id',
+        role: 'teacher',
+        nip: null,
+        hasKioskPin: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: HomeScreen(apiClient: apiClient, initialUser: teacher),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Absen Gerbang Masuk Pagi'), findsOneWidget);
+      expect(find.textContaining('Pak Budi Piket'), findsOneWidget);
+      expect(find.text('Verifikasi Izin'), findsNothing);
+
+      await tester.scrollUntilVisible(
+        find.text('Sesi Selesai (Terkunci)'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Fisika Selesai'), findsOneWidget);
+      expect(find.text('SELESAI'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Selasa'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Selasa'));
+      await tester.pumpAndSettle();
+
+      expect(requestedDays.contains(2), isTrue);
+      expect(find.text('Hari Libur: Hari Guru Nasional'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SessionDetailScreen subject 1-tap attendance submits without PIN and closed session submits unlock request',
+    (WidgetTester tester) async {
+      var sessionStatus = 'open';
+      Map<String, dynamic>? manualBody;
+      Map<String, dynamic>? unlockBody;
+
+      final apiClient = _createStubApiClient((options) {
+        if (options.path == '/sessions/sess-subj' && options.method == 'GET') {
+          return {
+            'id': 'sess-subj',
+            'class_id': 'cls-1',
+            'class_name': 'XI IPA 1',
+            'teacher_id': 'tch-1',
+            'teacher_name': 'Ibu Sari',
+            'schedule_id': 'sch-1',
+            'subject_name': 'Bahasa Indonesia',
+            'session_type': 'subject',
+            'session_date': '2026-11-23',
+            'expected_start_time': '08:00:00',
+            'late_tolerance_minutes': 15,
+            'opened_at': '2026-11-23T01:00:00Z',
+            'closed_at': sessionStatus == 'closed' ? '2026-11-23T02:30:00Z' : null,
+            'status': sessionStatus,
+            'summary': {
+              'total_students': 1,
+              'present_count': manualBody != null ? 1 : 0,
+              'late_count': 0,
+              'permit_count': 0,
+              'sick_count': 0,
+              'absent_count': 0,
+              'unrecorded_count': manualBody != null ? 0 : 1,
+              'recorded_count': manualBody != null ? 1 : 0,
+            },
+            'students': [
+              {
+                'student_id': 'stu-1',
+                'nis': '24781025',
+                'student_name': 'Rubby Ibnu',
+                'class_id': 'cls-1',
+                'class_name': 'XI IPA 1',
+                'parent_phone_wa': '6281279001234',
+                'attendance_id': manualBody != null ? 'att-1' : null,
+                'status': manualBody != null ? 'present' : 'unrecorded',
+                'verification_method': manualBody != null ? 'manual_teacher' : null,
+                'scanned_at': null,
+                'similarity_score': null,
+                'wa_status': manualBody != null ? 'sent' : null,
+                'wa_notified_at': null,
+              },
+            ],
+          };
+        }
+        if (options.path == '/leave-requests') {
+          return const <dynamic>[];
+        }
+        if (options.path == '/attendance/manual' && options.method == 'POST') {
+          manualBody = Map<String, dynamic>.from(
+            options.data as Map<String, dynamic>,
+          );
+          return {
+            'attendance_id': 'att-1',
+            'session_id': 'sess-subj',
+            'student_id': 'stu-1',
+            'student_name': 'Rubby Ibnu',
+            'nis': '24781025',
+            'class_name': 'XI IPA 1',
+            'status': 'present',
+            'verification_method': 'manual_teacher',
+            'scanned_at': null,
+            'wa_status': 'sent',
+            'wa_notified_at': null,
+            'message': 'Presensi tercatat.',
+          };
+        }
+        if (options.path == '/teacher/unlock-requests' &&
+            options.method == 'POST') {
+          unlockBody = Map<String, dynamic>.from(
+            options.data as Map<String, dynamic>,
+          );
+          return {
+            'id': 'req-1',
+            'session_id': 'sess-subj',
+            'schedule_id': 'sch-1',
+            'class_name': 'XI IPA 1',
+            'subject_name': 'Bahasa Indonesia',
+            'session_date': '2026-11-23',
+            'teacher_id': 'tch-1',
+            'teacher_name': 'Ibu Sari',
+            'reason': unlockBody!['reason'],
+            'status': 'pending',
+            'created_at': '2026-11-23T03:00:00Z',
+          };
+        }
+        return <String, dynamic>{};
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: SessionDetailScreen(
+            apiClient: apiClient,
+            sessionId: 'sess-subj',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll down past banner & summary strip so student quick-status chips sit clearly above bottomNavigationBar
+      final tileHadir = find.widgetWithText(ChoiceChip, 'Hadir').last;
+      await tester.drag(find.byType(ListView), const Offset(0, -250));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(tileHadir);
+      await tester.pumpAndSettle();
+      await tester.tap(tileHadir);
+      await tester.pumpAndSettle();
+
+      expect(manualBody, isNotNull);
+      expect(manualBody!['status'], 'present');
+      expect(manualBody!.containsKey('kiosk_pin'), isFalse);
+
+      // Reload as closed session -> Ajukan Buka Kunci ke Admin
+      sessionStatus = 'closed';
+      await tester.tap(find.byTooltip('Muat Ulang'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ajukan Buka Kunci ke Admin'), findsOneWidget);
+      await tester.tap(find.text('Ajukan Buka Kunci ke Admin'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'Koneksi kelas sempat terputus',
+      );
+      await tester.tap(find.text('Kirim Permintaan'));
+      await tester.pumpAndSettle();
+
+      expect(unlockBody?['session_id'], 'sess-subj');
+      expect(unlockBody?['reason'], 'Koneksi kelas sempat terputus');
     },
   );
 }

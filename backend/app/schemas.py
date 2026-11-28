@@ -423,6 +423,7 @@ class StudentResponse(BaseModel):
     parent_phone_wa: str
     is_active: bool
     face_count: int
+    last_notified_alfa_count: int = 0
     created_at: UtcDateTime
 
 
@@ -467,7 +468,7 @@ class ScheduleUpdate(BaseModel):
 
 
 class ScheduleResponse(BaseModel):
-    """Weekly schedule representation enriched with class and teacher names."""
+    """Weekly schedule representation enriched with class, teacher, and live session info."""
 
     id: str
     class_id: str
@@ -479,6 +480,12 @@ class ScheduleResponse(BaseModel):
     start_time: time
     end_time: time
     late_tolerance_minutes: int
+    is_substitution: bool = False
+    original_teacher_name: str | None = None
+    session_id: str | None = None
+    session_status: str | None = None
+    can_open_now: bool = True
+    open_block_reason: str | None = None
 
 
 class FaceEmbeddingResponse(BaseModel):
@@ -554,9 +561,11 @@ class AttendanceSessionSummary(BaseModel):
     session_type: str
     session_date: date
     expected_start_time: time | None = None
+    end_time: time | None = None
     late_tolerance_minutes: int
     opened_at: UtcDateTime
     closed_at: UtcDateTime | None = None
+    unlocked_until: UtcDateTime | None = None
     status: str
     total_students: int = 0
     present_count: int = 0
@@ -607,6 +616,15 @@ class TeacherDashboardResponse(BaseModel):
 
     teacher_name: str
     today_date: date
+    selected_day_of_week: int | None = None
+    selected_date: date | None = None
+    school_active_days: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 6])
+    is_holiday: bool = False
+    holiday_title: str | None = None
+    gate_in_session: AttendanceSessionSummary | None = None
+    gate_in_start_time: str = "05:00"
+    gate_in_end_time: str = "08:00"
+    gate_in_open_now: bool = False
     stats: TeacherDashboardStats
     sessions: list[AttendanceSessionSummary]
     today_schedules: list[ScheduleResponse]
@@ -632,13 +650,18 @@ class AttendanceScanResponse(BaseModel):
 
 
 class ManualAttendanceRequest(BaseModel):
-    """Teacher PIN-verified manual attendance override request."""
+    """Manual teacher attendance request (PIN optional for subject sessions, required for gate)."""
 
     session_id: str = Field(..., min_length=1)
     student_id: str = Field(..., min_length=1)
     status: Literal["present", "late", "permit", "sick", "absent"]
-    kiosk_pin: str = Field(..., min_length=1)
+    kiosk_pin: str | None = None
     notify_wa: bool = True
+
+    @field_validator("kiosk_pin")
+    @classmethod
+    def normalize_kiosk_pin(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
 
 
 class ManualAttendanceResponse(BaseModel):
@@ -998,3 +1021,228 @@ class EvaluationDashboardResponse(BaseModel):
     chatbot_metrics: ChatbotEvaluationMetrics
     class_recaps: list[ClassDailyRecap] = Field(default_factory=list)
     recent_face_logs: list[FaceRecognitionLogItem] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# School Rules, Holidays, Substitutions, Unlock Requests & Audit Log Schemas
+# ---------------------------------------------------------------------------
+
+
+_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+class SchoolRulesSettingsResponse(BaseModel):
+    """School operating rules configured by Admin and stored in system_settings."""
+
+    school_active_days: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5, 6])
+    gate_in_start_time: str = "05:00"
+    gate_in_end_time: str = "08:00"
+    enable_gate_out: bool = False
+    enforce_schedule_time_window: bool = True
+    unlock_window_minutes: int = 120
+    alfa_count_mode: Literal["daily", "subject"] = "daily"
+    alfa_warning_thresholds: list[int] = Field(default_factory=lambda: [3, 5])
+    daily_reconcile_time: str = "15:00"
+
+
+class SchoolRulesSettingsUpdateRequest(BaseModel):
+    """Update payload for school operating rules."""
+
+    school_active_days: list[int] | None = None
+    gate_in_start_time: str | None = None
+    gate_in_end_time: str | None = None
+    enable_gate_out: bool | None = None
+    enforce_schedule_time_window: bool | None = None
+    unlock_window_minutes: int | None = Field(default=None, ge=15, le=1440)
+    alfa_count_mode: Literal["daily", "subject"] | None = None
+    alfa_warning_thresholds: list[int] | None = None
+    daily_reconcile_time: str | None = None
+
+    @field_validator("school_active_days")
+    @classmethod
+    def validate_active_days(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        cleaned = sorted({int(d) for d in value if 1 <= int(d) <= 7})
+        if not cleaned:
+            raise ValueError("Minimal satu hari sekolah aktif (1-7) harus dipilih.")
+        return cleaned
+
+    @field_validator("gate_in_start_time", "gate_in_end_time", "daily_reconcile_time")
+    @classmethod
+    def validate_hhmm(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not _HHMM_RE.fullmatch(trimmed):
+            raise ValueError("Format waktu harus HH:MM (contoh 05:00 atau 15:00).")
+        return trimmed
+
+    @field_validator("alfa_warning_thresholds")
+    @classmethod
+    def validate_thresholds(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        cleaned = sorted({int(n) for n in value if int(n) >= 1})
+        if not cleaned:
+            raise ValueError("Ambang batas peringatan alfa minimal berisi satu angka >= 1.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_gate_window(self) -> "SchoolRulesSettingsUpdateRequest":
+        if (
+            self.gate_in_start_time is not None
+            and self.gate_in_end_time is not None
+            and self.gate_in_end_time <= self.gate_in_start_time
+        ):
+            raise ValueError("Jam tutup gerbang harus lebih lambat dari jam buka gerbang.")
+        return self
+
+
+class SchoolHolidayCreate(BaseModel):
+    """Payload to register a school holiday / non-instructional date."""
+
+    holiday_date: date
+    title: str = Field(..., min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        return _strip_required_text(value, "Nama hari libur")
+
+    @field_validator("description")
+    @classmethod
+    def normalize_desc(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class SchoolHolidayResponse(BaseModel):
+    """School holiday item."""
+
+    id: str
+    holiday_date: date
+    title: str
+    description: str | None = None
+    created_at: UtcDateTime
+
+
+class ScheduleSubstitutionCreate(BaseModel):
+    """Payload to assign a daily substitute teacher (inval) for a weekly schedule."""
+
+    schedule_id: str = Field(..., min_length=1)
+    substitute_teacher_id: str = Field(..., min_length=1)
+    sub_date: date
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class ScheduleSubstitutionResponse(BaseModel):
+    """Daily substitute teacher assignment with class, subject, and teacher names."""
+
+    id: str
+    schedule_id: str
+    class_id: str
+    class_name: str
+    subject_name: str
+    sub_date: date
+    start_time: time
+    end_time: time
+    original_teacher_id: str
+    original_teacher_name: str
+    substitute_teacher_id: str
+    substitute_teacher_name: str
+    note: str | None = None
+    created_at: UtcDateTime
+
+
+class SessionUnlockRequestCreate(BaseModel):
+    """Teacher request to unlock a closed or missed schedule session."""
+
+    session_id: str | None = None
+    schedule_id: str | None = None
+    session_date: date | None = None
+    reason: str = Field(..., min_length=3, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        stripped = _strip_required_text(value, "Alasan buka kunci")
+        if len(stripped) < 3:
+            raise ValueError("Alasan buka kunci minimal 3 karakter.")
+        return stripped
+
+    @model_validator(mode="after")
+    def validate_target(self) -> "SessionUnlockRequestCreate":
+        if not self.session_id and not self.schedule_id:
+            raise ValueError("Wajib menyertakan session_id atau schedule_id.")
+        return self
+
+
+class SessionUnlockReviewRequest(BaseModel):
+    """Admin decision on a teacher's unlock request."""
+
+    decision: Literal["approved", "rejected"]
+    admin_note: str | None = Field(default=None, max_length=500)
+    unlock_minutes: int | None = Field(default=None, ge=15, le=1440)
+
+    @field_validator("admin_note")
+    @classmethod
+    def normalize_admin_note(cls, value: str | None) -> str | None:
+        return _blank_to_none(value)
+
+
+class SessionUnlockRequestResponse(BaseModel):
+    """Unlock request item enriched for Admin & Teacher views."""
+
+    id: str
+    session_id: str | None = None
+    schedule_id: str | None = None
+    class_name: str | None = None
+    subject_name: str | None = None
+    session_date: date
+    teacher_id: str
+    teacher_name: str
+    reason: str
+    status: str
+    reviewed_by: str | None = None
+    reviewed_by_name: str | None = None
+    reviewed_at: UtcDateTime | None = None
+    admin_note: str | None = None
+    unlock_expires_at: UtcDateTime | None = None
+    created_at: UtcDateTime
+
+
+class SessionAuditLogResponse(BaseModel):
+    """Audit trail item showing who requested/approved/modified a session and why."""
+
+    id: str
+    session_id: str | None = None
+    schedule_id: str | None = None
+    class_name: str | None = None
+    subject_name: str | None = None
+    actor_user_id: str | None = None
+    actor_name: str
+    actor_role: str
+    action: str
+    reason: str | None = None
+    target_student_id: str | None = None
+    target_student_name: str | None = None
+    before_status: str | None = None
+    after_status: str | None = None
+    created_at: UtcDateTime
+
+
+class DailyReconcileResultResponse(BaseModel):
+    """Summary returned after running end-of-day attendance evaluation & WA alerts."""
+
+    target_date: date
+    skipped_reason: str | None = None
+    auto_closed_sessions: int = 0
+    absent_alerts_sent: int = 0
+    missed_gate_alerts_sent: int = 0
+    alfa_warning_alerts_sent: int = 0

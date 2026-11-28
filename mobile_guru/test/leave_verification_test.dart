@@ -330,10 +330,11 @@ void main() {
     );
 
     testWidgets(
-      'berpindah ke tab Verifikasi Izin pada SmartSchoolGuruApp memicu refreshTrigger dan fetch ulang daftar izin',
+      'membuka sesi kelas di SmartSchoolGuruApp mengambil izin pending scoped ke session_id dan menyetujuinya di tempat',
       (WidgetTester tester) async {
         var leaveFetchCount = 0;
-        var includeNewLeave = false;
+        String? fetchedSessionId;
+        String? verifiedLeaveId;
 
         final apiClient = _createStubApiClient((options) {
           if (options.path == '/auth/me') {
@@ -354,15 +355,95 @@ void main() {
                 'present_rate': 90.0,
                 'present_count': 27,
                 'late_count': 1,
-                'pending_leaves_count': includeNewLeave ? 1 : 0,
+                'pending_leaves_count': verifiedLeaveId == null ? 1 : 0,
               },
-              'sessions': const <dynamic>[],
+              'sessions': [
+                {
+                  'id': 'sess-1',
+                  'class_id': 'cls-2',
+                  'class_name': 'XI IPA 2',
+                  'teacher_id': 'tch-1',
+                  'teacher_name': 'Ibu Sari Wulandari, S.Pd',
+                  'schedule_id': 'sch-1',
+                  'subject_name': 'Biologi',
+                  'session_type': 'subject',
+                  'session_date': '2026-11-23',
+                  'expected_start_time': '07:30:00',
+                  'late_tolerance_minutes': 15,
+                  'opened_at': '2026-11-23T00:25:00Z',
+                  'closed_at': null,
+                  'status': 'open',
+                  'total_students': 1,
+                  'present_count': 0,
+                  'late_count': 0,
+                  'permit_count': 0,
+                  'sick_count': 0,
+                  'absent_count': 0,
+                  'unrecorded_count': 1,
+                  'recorded_count': 0,
+                },
+              ],
               'today_schedules': const <dynamic>[],
+            };
+          }
+          if (options.path == '/sessions/sess-1' && options.method == 'GET') {
+            return {
+              'id': 'sess-1',
+              'class_id': 'cls-2',
+              'class_name': 'XI IPA 2',
+              'teacher_id': 'tch-1',
+              'teacher_name': 'Ibu Sari Wulandari, S.Pd',
+              'schedule_id': 'sch-1',
+              'subject_name': 'Biologi',
+              'session_type': 'subject',
+              'session_date': '2026-11-23',
+              'expected_start_time': '07:30:00',
+              'late_tolerance_minutes': 15,
+              'opened_at': '2026-11-23T00:25:00Z',
+              'closed_at': null,
+              'status': 'open',
+              'total_students': 1,
+              'present_count': 0,
+              'late_count': 0,
+              'permit_count': verifiedLeaveId == null ? 0 : 1,
+              'sick_count': 0,
+              'absent_count': 0,
+              'unrecorded_count': verifiedLeaveId == null ? 1 : 0,
+              'recorded_count': verifiedLeaveId == null ? 0 : 1,
+              'summary': {
+                'total_students': 1,
+                'present_count': 0,
+                'late_count': 0,
+                'permit_count': verifiedLeaveId == null ? 0 : 1,
+                'sick_count': 0,
+                'absent_count': 0,
+                'unrecorded_count': verifiedLeaveId == null ? 1 : 0,
+                'recorded_count': verifiedLeaveId == null ? 0 : 1,
+              },
+              'students': [
+                {
+                  'student_id': 'stu-6',
+                  'nis': '24781040',
+                  'student_name': 'Nadia Pratama',
+                  'class_id': 'cls-2',
+                  'class_name': 'XI IPA 2',
+                  'parent_phone_wa': '6281279001239',
+                  'attendance_id': verifiedLeaveId == null ? null : 'att-6',
+                  'status': verifiedLeaveId == null ? 'unrecorded' : 'permit',
+                  'verification_method':
+                      verifiedLeaveId == null ? null : 'leave_verified',
+                  'scanned_at': null,
+                  'similarity_score': null,
+                  'wa_status': verifiedLeaveId == null ? null : 'sent',
+                  'wa_notified_at': null,
+                },
+              ],
             };
           }
           if (options.path == '/leave-requests' && options.method == 'GET') {
             leaveFetchCount += 1;
-            if (!includeNewLeave) {
+            fetchedSessionId = options.queryParameters['session_id']?.toString();
+            if (verifiedLeaveId != null) {
               return const <dynamic>[];
             }
             return [
@@ -389,6 +470,36 @@ void main() {
               },
             ];
           }
+          if (options.path == '/leave-requests/leave-new-1/verify' &&
+              options.method == 'PATCH') {
+            verifiedLeaveId = 'leave-new-1';
+            return {
+              'leave': {
+                'id': 'leave-new-1',
+                'student_id': 'stu-6',
+                'student_name': 'Nadia Pratama',
+                'student_nis': '24781040',
+                'class_id': 'cls-2',
+                'class_name': 'XI IPA 2',
+                'parent_id': 'par-6',
+                'parent_name': 'Ibu Pratama',
+                'parent_phone_wa': '6281279001239',
+                'request_type': 'permit',
+                'start_date': '2026-11-23',
+                'end_date': '2026-11-23',
+                'reason': 'Keperluan keluarga mendadak',
+                'attachment_url': null,
+                'status': 'approved',
+                'verified_by': 'tch-1',
+                'verified_by_name': 'Ibu Sari Wulandari, S.Pd',
+                'verified_at': '2026-11-23T02:00:00Z',
+                'created_at': '2026-11-23T01:15:00Z',
+              },
+              'synced_sessions_count': 1,
+              'wa_sent': true,
+              'message': 'Izin disetujui dan disinkronkan.',
+            };
+          }
           return <String, dynamic>{};
         });
 
@@ -405,23 +516,26 @@ void main() {
         await tester.pumpWidget(SmartSchoolGuruApp(apiClient: apiClient));
         await tester.pumpAndSettle();
 
+        expect(find.text('Verifikasi Izin'), findsNothing);
+
+        await tester.scrollUntilVisible(
+          find.text('Biologi'),
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Biologi'));
+        await tester.pumpAndSettle();
+
         expect(leaveFetchCount, 1);
+        expect(fetchedSessionId, 'sess-1');
+        expect(find.text('Verifikasi Izin / Sakit Kelas Ini (1)'), findsOneWidget);
 
-        // Simulasikan ada pengajuan izin baru masuk sebelum guru berpindah ke tab Verifikasi Izin
-        includeNewLeave = true;
-        await tester.tap(find.text('Verifikasi Izin'));
+        await tester.tap(find.text('Setujui'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Setujui & Sinkronkan'));
         await tester.pumpAndSettle();
 
-        expect(leaveFetchCount, 2);
-        expect(find.text('Nadia Pratama'), findsOneWidget);
-
-        // Kembali ke Beranda lalu tekan kartu KPI Izin Pending -> juga memicu refreshTrigger
-        await tester.tap(find.text('Beranda'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Izin Pending'));
-        await tester.pumpAndSettle();
-
-        expect(leaveFetchCount, 3);
+        expect(verifiedLeaveId, 'leave-new-1');
       },
     );
   });
