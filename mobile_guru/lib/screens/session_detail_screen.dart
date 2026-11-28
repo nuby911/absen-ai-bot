@@ -193,6 +193,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         students: candidates,
         presetStudent: presetStudent,
         isGeneralGate: detail.classId == null,
+        isSubjectSession: detail.sessionType == 'subject',
       ),
     );
 
@@ -250,7 +251,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         studentId: student.studentId,
         status: status,
         kioskPin: null,
-        notifyWa: true,
+        notifyWa: status != 'present',
       );
       if (!mounted) return;
       _showSnackBar(result.message);
@@ -707,7 +708,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           Expanded(
             child: Text(
               detail.isOpen
-                  ? 'Presensi Mata Pelajaran: ketuk status kehadiran langsung di kartu siswa tanpa PIN. Scan wajah hanya digunakan di Gerbang Masuk pagi.'
+                  ? 'Presensi Mata Pelajaran: ketuk status kehadiran langsung tanpa PIN. WA orang tua hanya terkirim untuk status Terlambat, Izin, Sakit, atau Alfa (Hadir tidak mengirim WA).'
                   : 'Sesi Mata Pelajaran sudah ditutup dan tidak dapat diubah tanpa izin buka kunci dari Admin.',
               style: const TextStyle(
                 fontSize: 12.5,

@@ -1251,7 +1251,18 @@ void main() {
 
       expect(manualBody, isNotNull);
       expect(manualBody!['status'], 'present');
+      expect(manualBody!['notify_wa'], isFalse);
       expect(manualBody!.containsKey('kiosk_pin'), isFalse);
+
+      // Tap quick Alfa pill -> notify_wa must be true for issue status
+      final tileAlfa = find.widgetWithText(ChoiceChip, 'Alfa').last;
+      await tester.ensureVisible(tileAlfa);
+      await tester.pumpAndSettle();
+      await tester.tap(tileAlfa);
+      await tester.pumpAndSettle();
+
+      expect(manualBody!['status'], 'absent');
+      expect(manualBody!['notify_wa'], isTrue);
 
       // Reload as closed session -> Ajukan Buka Kunci ke Admin
       sessionStatus = 'closed';

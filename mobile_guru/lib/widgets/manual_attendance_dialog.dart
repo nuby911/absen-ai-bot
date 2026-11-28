@@ -59,11 +59,13 @@ class ManualAttendanceDialog extends StatefulWidget {
     required this.students,
     this.presetStudent,
     this.isGeneralGate = false,
+    this.isSubjectSession = false,
   });
 
   final List<StudentAttendanceItem> students;
   final StudentAttendanceItem? presetStudent;
   final bool isGeneralGate;
+  final bool isSubjectSession;
 
   @override
   State<ManualAttendanceDialog> createState() => _ManualAttendanceDialogState();
@@ -75,12 +77,16 @@ class _ManualAttendanceDialogState extends State<ManualAttendanceDialog> {
   bool _notifyWa = true;
   String _searchQuery = '';
 
+  bool get _waAllowedForStatus =>
+      !widget.isSubjectSession || _selectedStatus != 'present';
+
   @override
   void initState() {
     super.initState();
     final initialStudent = widget.presetStudent ?? widget.students.first;
     _selectedStudentId = initialStudent.studentId;
     _selectedStatus = _resolveInitialStatus(initialStudent);
+    _notifyWa = _waAllowedForStatus;
   }
 
   String _resolveInitialStatus(StudentAttendanceItem student) {
@@ -95,6 +101,7 @@ class _ManualAttendanceDialogState extends State<ManualAttendanceDialog> {
     setState(() {
       _selectedStudentId = student.studentId;
       _selectedStatus = _resolveInitialStatus(student);
+      _notifyWa = _waAllowedForStatus;
     });
   }
 
@@ -279,18 +286,30 @@ class _ManualAttendanceDialogState extends State<ManualAttendanceDialog> {
                   DropdownMenuItem(value: 'absent', child: Text('Alfa')),
                 ],
                 onChanged: (val) {
-                  if (val != null) setState(() => _selectedStatus = val);
+                  if (val != null) {
+                    setState(() {
+                      _selectedStatus = val;
+                      _notifyWa = !widget.isSubjectSession || val != 'present';
+                    });
+                  }
                 },
               ),
               const SizedBox(height: 10),
               CheckboxListTile(
-                value: _notifyWa,
+                value: _waAllowedForStatus ? _notifyWa : false,
                 contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Kirim notifikasi WhatsApp ke orang tua',
-                  style: TextStyle(fontSize: 13),
+                title: Text(
+                  _waAllowedForStatus
+                      ? 'Kirim notifikasi WhatsApp ke orang tua'
+                      : 'Status Hadir pada absen mapel tidak mengirim WA',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: _waAllowedForStatus ? null : AppColors.textMuted,
+                  ),
                 ),
-                onChanged: (val) => setState(() => _notifyWa = val ?? true),
+                onChanged: _waAllowedForStatus
+                    ? (val) => setState(() => _notifyWa = val ?? true)
+                    : null,
               ),
             ],
           ),

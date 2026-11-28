@@ -544,7 +544,9 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
     student_b: Student = seeded["student_b"]  # type: ignore[assignment]
     png_a: bytes = seeded["png_a"]  # type: ignore[assignment]
 
-    # Poin 3: Subject manual attendance succeeds WITHOUT PIN and notifies WA!
+    # Poin 3 + Anti-spam: Subject manual attendance succeeds WITHOUT PIN.
+    # Status "present" skips WA to avoid excessive notifications across daily subjects,
+    # whereas issue statuses ("absent", "permit", "sick", "late") notify parents via WA.
     subj_open_res = await client.post(
         "/api/v1/sessions",
         headers=teacher_headers,
@@ -552,7 +554,7 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
     )
     assert subj_open_res.status_code == 201
     subj_session_id = subj_open_res.json()["id"]
-    subj_manual_ok = await client.post(
+    subj_manual_present = await client.post(
         "/api/v1/attendance/manual",
         headers=teacher_headers,
         json={
@@ -562,8 +564,22 @@ async def test_manual_attendance_requires_valid_pin_and_close_session_marks_abse
             "notify_wa": True,
         },
     )
-    assert subj_manual_ok.status_code == 201
-    assert subj_manual_ok.json()["wa_status"] == "sent"
+    assert subj_manual_present.status_code == 201
+    assert subj_manual_present.json()["wa_status"] == "skipped"
+    assert len(mock_wa.sent) == 0
+
+    subj_manual_absent = await client.post(
+        "/api/v1/attendance/manual",
+        headers=teacher_headers,
+        json={
+            "session_id": subj_session_id,
+            "student_id": student_b.id,
+            "status": "absent",
+            "notify_wa": True,
+        },
+    )
+    assert subj_manual_absent.status_code == 201
+    assert subj_manual_absent.json()["wa_status"] == "sent"
     assert len(mock_wa.sent) == 1
 
     # Gate manual override STILL requires valid PIN

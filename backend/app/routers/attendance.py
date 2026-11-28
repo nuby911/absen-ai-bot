@@ -1623,6 +1623,12 @@ async def create_manual_attendance(
 
     now_utc = _utc_now()
     resolved_scanned_at = now_utc if payload.status in {"present", "late"} else None
+    # On subject sessions, only send parent WA for issue statuses (late, absent, permit, sick)
+    # to avoid high-volume spam across multiple daily classes.
+    subject_wa_alert_statuses = {"late", "absent", "permit", "sick"}
+    should_notify_wa = payload.notify_wa and (
+        session_type_val != "subject" or payload.status in subject_wa_alert_statuses
+    )
 
     attendance = await db.scalar(
         select(Attendance).where(
@@ -1639,7 +1645,7 @@ async def create_manual_attendance(
             verification_method="manual_teacher",
             scanned_at=resolved_scanned_at,
             similarity_score=None,
-            wa_status="pending" if payload.notify_wa else "skipped",
+            wa_status="pending" if should_notify_wa else "skipped",
         )
         db.add(attendance)
     else:
@@ -1647,7 +1653,7 @@ async def create_manual_attendance(
         attendance.verification_method = "manual_teacher"
         attendance.scanned_at = resolved_scanned_at
         attendance.similarity_score = None
-        if payload.notify_wa:
+        if should_notify_wa:
             attendance.wa_status = "pending"
         elif attendance.wa_status != "sent":
             attendance.wa_status = "skipped"
@@ -1684,7 +1690,7 @@ async def create_manual_attendance(
         attendance.verification_method = "manual_teacher"
         attendance.scanned_at = resolved_scanned_at
         attendance.similarity_score = None
-        if payload.notify_wa:
+        if should_notify_wa:
             attendance.wa_status = "pending"
         elif attendance.wa_status != "sent":
             attendance.wa_status = "skipped"
@@ -1700,7 +1706,7 @@ async def create_manual_attendance(
     attendance_wa_status = attendance.wa_status
     attendance_wa_notified_at = attendance.wa_notified_at
 
-    if payload.notify_wa:
+    if should_notify_wa:
         session_label = _build_session_label(session_type_val, subject_name)
         _, attendance_wa_status, attendance_wa_notified_at = await _dispatch_attendance_wa(
             db=db,
@@ -1711,6 +1717,12 @@ async def create_manual_attendance(
             parent_phone_wa=parent_phone_wa_val,
             session_label=session_label,
         )
+
+    response_msg = (
+        f"Presensi hadir untuk {student_name_val} berhasil disimpan (tanpa notifikasi WA)."
+        if session_type_val == "subject" and payload.status == "present"
+        else f"Presensi manual untuk {student_name_val} berhasil disimpan."
+    )
 
     return ManualAttendanceResponse(
         attendance_id=attendance_id_val,
@@ -1724,7 +1736,7 @@ async def create_manual_attendance(
         scanned_at=attendance_scanned_at,
         wa_status=attendance_wa_status,
         wa_notified_at=attendance_wa_notified_at,
-        message=f"Presensi manual untuk {student_name_val} berhasil disimpan.",
+        message=response_msg,
     )
 
 
