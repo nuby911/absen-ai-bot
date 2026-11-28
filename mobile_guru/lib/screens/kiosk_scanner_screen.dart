@@ -583,9 +583,16 @@ class _KioskScannerScreenState extends State<KioskScannerScreen>
     }
 
     if (image.format.raw == _androidNv21Raw && image.planes.length == 1) {
+      final rawBytes = image.planes.first.bytes;
+      final expectedNv21Length = (image.width * image.height * 3) ~/ 2;
+      // Some CameraX devices with padded Y-plane strides emit trailing zero bytes in NV21 buffer.
+      final nv21Bytes = (image.planes.first.bytesPerRow == image.width &&
+              rawBytes.length > expectedNv21Length)
+          ? Uint8List.sublistView(rawBytes, 0, expectedNv21Length)
+          : rawBytes;
       return (
         inputImage: InputImage.fromBytes(
-          bytes: image.planes.first.bytes,
+          bytes: nv21Bytes,
           metadata: InputImageMetadata(
             size: Size(image.width.toDouble(), image.height.toDouble()),
             rotation: rotation,
