@@ -241,7 +241,7 @@ Secara default aplikasi berjalan dalam mode aman tanpa API key (`WHATSAPP_PROVID
      ```env
      LLM_PROVIDER_MODE=gemini
      GEMINI_API_KEY=your_gemini_api_key
-     GEMINI_MODEL=gemini-2.0-flash
+     GEMINI_MODEL=gemini-flash-lite-latest
      ```
 2. **WhatsApp Gateway (WAHA):**
    - Jalankan container `waha` via `docker compose up -d waha`.

@@ -54,7 +54,7 @@ def test_settings_defaults() -> None:
     assert settings.waha_base_url == "http://localhost:3000"
     assert settings.waha_session == "default"
     assert settings.llm_provider_mode == "fallback"
-    assert settings.gemini_model == "gemini-2.0-flash"
+    assert settings.gemini_model == "gemini-flash-lite-latest"
     assert settings.upload_dir == "uploads"
 
 

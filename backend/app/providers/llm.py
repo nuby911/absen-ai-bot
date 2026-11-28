@@ -414,7 +414,7 @@ class GeminiLLMProvider:
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.0-flash",
+        model: str = "gemini-flash-lite-latest",
         timeout_seconds: float = 15.0,
         base_url: str = "https://generativelanguage.googleapis.com/v1beta",
         transport: httpx.AsyncBaseTransport | None = None,
@@ -508,7 +508,9 @@ class GeminiLLMProvider:
             text_parts = [
                 part["text"]
                 for part in parts
-                if isinstance(part, dict) and isinstance(part.get("text"), str)
+                if isinstance(part, dict)
+                and isinstance(part.get("text"), str)
+                and not part.get("thought")
             ]
 
             if function_calls:

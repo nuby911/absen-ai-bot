@@ -58,7 +58,7 @@ services:
       WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET:-}
       LLM_PROVIDER_MODE: ${LLM_PROVIDER_MODE:-fallback}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
       UPLOAD_DIR: /app/uploads
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
     ports:

@@ -38,7 +38,7 @@ class Settings(BaseSettings):
 
     llm_provider_mode: str = "fallback"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-flash-lite-latest"
 
     upload_dir: str = "uploads"
     cors_allow_origins: str = "*"
