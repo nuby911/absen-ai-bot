@@ -108,11 +108,6 @@ function AdminTopbar({
             <h1 className="truncate text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
               {header.title}
             </h1>
-            {header.subtitle ? (
-              <p className="truncate text-xs text-slate-500 sm:text-sm">
-                {header.subtitle}
-              </p>
-            ) : null}
           </div>
         </div>
 

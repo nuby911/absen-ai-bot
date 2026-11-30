@@ -28,43 +28,36 @@ const NAV_ITEMS = [
   {
     href: "/",
     label: "Beranda",
-    description: "Ringkasan hari ini",
     icon: LayoutDashboard,
   },
   {
     href: "/students",
     label: "Data Sekolah",
-    description: "Siswa, Ortu, Kelas, Guru & Jadwal",
     icon: Users,
   },
   {
     href: "/faces",
     label: "Foto Wajah Siswa",
-    description: "Upload & atur foto wajah (maks 5)",
     icon: ScanFace,
   },
   {
     href: "/school-rules",
     label: "Aturan, Libur & Inval",
-    description: "Jam gerbang, tanggal merah & pengganti",
     icon: CalendarCog,
   },
   {
     href: "/semesters",
     label: "Semester & Kenaikan",
-    description: "Periode, naik kelas & import siswa",
     icon: GraduationCap,
   },
   {
     href: "/unlock-requests",
     label: "Buka Kunci & Audit Log",
-    description: "Persetujuan edit sesi & riwayat",
     icon: KeyRound,
   },
   {
     href: "/evaluation",
     label: "Laporan & Akurasi",
-    description: "Rekap absen, ketepatan wajah & WA",
     icon: BarChart3,
   },
 ];
@@ -163,30 +156,23 @@ export function Sidebar({
               href={item.href}
               onClick={onCloseMobile}
               aria-current={active ? "page" : undefined}
-              className={`group flex items-start gap-3 rounded-xl px-3.5 py-2 text-sm transition-all ${
+              className={`group flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all ${
                 active
                   ? "bg-[#1D4ED8] text-white shadow-sm ring-1 ring-blue-400/30"
                   : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
               }`}
             >
               <Icon
-                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                className={`h-4 w-4 shrink-0 ${
                   active
                     ? "text-white"
                     : "text-slate-400 group-hover:text-slate-200"
                 }`}
                 aria-hidden="true"
               />
-              <div className="min-w-0">
-                <p className="truncate font-semibold leading-5">{item.label}</p>
-                <p
-                  className={`truncate text-[11px] leading-4 ${
-                    active ? "text-blue-100" : "text-slate-400"
-                  }`}
-                >
-                  {item.description}
-                </p>
-              </div>
+              <span className="truncate font-semibold leading-5">
+                {item.label}
+              </span>
             </Link>
           );
         })}
