@@ -38,6 +38,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
   String _statusFilter = 'all';
   String _searchQuery = '';
   final Set<String> _resendingIds = {};
+  final Set<String> _savingStudentIds = {};
 
   @override
   void initState() {
@@ -222,7 +223,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         notifyWa: selection.notifyWa,
       );
       if (!mounted) return;
-      _showSnackBar(result.message);
+      if (selection.status != 'present') {
+        _showSnackBar(result.message);
+      }
       await _loadSessionDetail();
     } on ApiException catch (exc) {
       if (!mounted) return;
@@ -237,14 +240,73 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
     }
   }
 
+  SessionSummaryCounters _computeSummary(List<StudentAttendanceItem> students) {
+    var present = 0;
+    var late = 0;
+    var permit = 0;
+    var sick = 0;
+    var absent = 0;
+    var unrecorded = 0;
+    for (final s in students) {
+      switch (s.status) {
+        case 'present':
+          present++;
+        case 'late':
+          late++;
+        case 'permit':
+          permit++;
+        case 'sick':
+          sick++;
+        case 'absent':
+          absent++;
+        default:
+          unrecorded++;
+      }
+    }
+    return SessionSummaryCounters(
+      totalStudents: students.length,
+      presentCount: present,
+      lateCount: late,
+      permitCount: permit,
+      sickCount: sick,
+      absentCount: absent,
+      unrecordedCount: unrecorded,
+      recordedCount: students.length - unrecorded,
+    );
+  }
+
+  void _replaceStudentInDetail(StudentAttendanceItem updated) {
+    final current = _detail;
+    if (current == null) return;
+    final nextStudents = current.students
+        .map((s) => s.studentId == updated.studentId ? updated : s)
+        .toList();
+    _detail = current.copyWith(
+      students: nextStudents,
+      summary: _computeSummary(nextStudents),
+    );
+  }
+
   Future<void> _submitQuickSubjectAttendance(
     StudentAttendanceItem student,
     String status,
   ) async {
     final detail = _detail;
-    if (detail == null || _isMutating || !detail.isOpen) return;
+    if (detail == null || !detail.isOpen) return;
+    if (_savingStudentIds.contains(student.studentId)) return;
 
-    setState(() => _isMutating = true);
+    final previousItem = student;
+    final optimisticItem = student.copyWith(
+      status: status,
+      verificationMethod: 'manual_teacher',
+      waStatus: status == 'present' ? 'skipped' : student.waStatus,
+    );
+
+    setState(() {
+      _savingStudentIds.add(student.studentId);
+      _replaceStudentInDetail(optimisticItem);
+    });
+
     try {
       final result = await widget.apiClient.submitManualAttendance(
         sessionId: detail.id,
@@ -254,17 +316,29 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
         notifyWa: status != 'present',
       );
       if (!mounted) return;
-      _showSnackBar(result.message);
-      await _loadSessionDetail();
+      setState(() {
+        _replaceStudentInDetail(
+          optimisticItem.copyWith(
+            attendanceId: result.attendanceId,
+            status: result.status,
+            waStatus: result.waStatus,
+          ),
+        );
+      });
+      // Poin 14: Tidak menampilkan SnackBar notifikasi untuk presensi Hadir
+      // (cukup tanda centang bersih pada siswa). Status non-hadir juga senyap
+      // agar guru cepat mengabsen; hanya galat yang memunculkan SnackBar.
     } on ApiException catch (exc) {
       if (!mounted) return;
+      setState(() => _replaceStudentInDetail(previousItem));
       _showSnackBar(exc.message, isError: true);
     } catch (exc) {
       if (!mounted) return;
+      setState(() => _replaceStudentInDetail(previousItem));
       _showSnackBar('Gagal menyimpan presensi: $exc', isError: true);
     } finally {
       if (mounted) {
-        setState(() => _isMutating = false);
+        setState(() => _savingStudentIds.remove(student.studentId));
       }
     }
   }
@@ -452,7 +526,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
 
   List<StudentAttendanceItem> _filteredStudents(SessionDetail detail) {
     final query = _searchQuery.trim().toLowerCase();
-    return detail.students.where((student) {
+    final filtered = detail.students.where((student) {
       if (_statusFilter == 'permit_sick') {
         if (student.status != 'permit' && student.status != 'sick') return false;
       } else if (_statusFilter == 'wa_failed') {
@@ -466,6 +540,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           student.nis.toLowerCase().contains(query) ||
           student.className.toLowerCase().contains(query);
     }).toList();
+    filtered.sort((a, b) {
+      final cmp = a.studentName.toLowerCase().compareTo(
+            b.studentName.toLowerCase(),
+          );
+      if (cmp != 0) return cmp;
+      return a.nis.compareTo(b.nis);
+    });
+    return filtered;
   }
 
   @override
@@ -848,22 +930,25 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
           _SummaryCounterChip(
             label: 'Hadir',
             count: summary.presentCount,
-            fg: AppColors.success,
-            bg: AppColors.successTint,
+            fg: AppColors.primary,
+            bg: AppColors.primaryTint,
+            borderColor: AppColors.primary.withValues(alpha: 0.2),
           ),
           const SizedBox(width: 8),
           _SummaryCounterChip(
             label: 'Telat',
             count: summary.lateCount,
-            fg: AppColors.warning,
-            bg: AppColors.warningTint,
+            fg: AppColors.textPrimary,
+            bg: AppColors.surfaceSubtle,
+            borderColor: AppColors.border,
           ),
           const SizedBox(width: 8),
           _SummaryCounterChip(
             label: 'Izin/Sakit',
             count: summary.permitOrSickCount,
-            fg: AppColors.primary,
-            bg: AppColors.primaryTint,
+            fg: AppColors.textPrimary,
+            bg: AppColors.surfaceSubtle,
+            borderColor: AppColors.border,
           ),
           const SizedBox(width: 8),
           _SummaryCounterChip(
@@ -871,13 +956,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
             count: summary.absentCount,
             fg: AppColors.danger,
             bg: AppColors.dangerTint,
+            borderColor: AppColors.dangerBorder,
           ),
           const SizedBox(width: 8),
           _SummaryCounterChip(
             label: 'Belum',
             count: summary.unrecordedCount,
             fg: AppColors.textSecondary,
-            bg: const Color(0xFFF1F5F9),
+            bg: AppColors.card,
+            borderColor: AppColors.border,
           ),
         ],
       ),
@@ -968,6 +1055,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               showClassName: detail.classId == null,
               isSessionOpen: detail.isOpen,
               isMutating: _isMutating,
+              isSaving: _savingStudentIds.contains(student.studentId),
               showQuickStatusPills:
                   detail.isOpen && detail.sessionType == 'subject',
               isResending: student.attendanceId != null &&
@@ -1026,12 +1114,14 @@ class _SummaryCounterChip extends StatelessWidget {
     required this.count,
     required this.fg,
     required this.bg,
+    this.borderColor = AppColors.border,
   });
 
   final String label;
   final int count;
   final Color fg;
   final Color bg;
+  final Color borderColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1040,6 +1130,7 @@ class _SummaryCounterChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1067,6 +1158,7 @@ class _StudentAttendanceTile extends StatelessWidget {
     required this.isResending,
     required this.onResendWa,
     this.isMutating = false,
+    this.isSaving = false,
     this.showQuickStatusPills = false,
     this.onQuickStatusTap,
     this.onTapManual,
@@ -1077,6 +1169,7 @@ class _StudentAttendanceTile extends StatelessWidget {
   final bool isSessionOpen;
   final bool isResending;
   final bool isMutating;
+  final bool isSaving;
   final bool showQuickStatusPills;
   final ValueChanged<String>? onQuickStatusTap;
   final VoidCallback onResendWa;
@@ -1166,14 +1259,34 @@ class _StudentAttendanceTile extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: statusColors.bg,
                     borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: statusColors.fg,
+                    border: Border.all(
+                      color: item.status == 'absent'
+                          ? AppColors.dangerBorder
+                          : item.status == 'present'
+                              ? AppColors.primary.withValues(alpha: 0.25)
+                              : AppColors.border,
                     ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (item.status == 'present') ...[
+                        Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: statusColors.fg,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: statusColors.fg,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1191,22 +1304,44 @@ class _StudentAttendanceTile extends StatelessWidget {
                     (key: 'sick', label: 'Sakit'),
                     (key: 'absent', label: 'Alfa'),
                   ])
-                    ChoiceChip(
-                      label: Text(opt.label),
-                      selected: item.status == opt.key,
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      labelStyle: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: item.status == opt.key
-                            ? AppColors.primary
-                            : AppColors.textSecondary,
-                      ),
-                      selectedColor: AppColors.primaryTint,
-                      onSelected: isMutating
-                          ? null
-                          : (_) => onQuickStatusTap!(opt.key),
+                    Builder(
+                      builder: (_) {
+                        final isSelected = item.status == opt.key;
+                        final isAlfa = opt.key == 'absent';
+                        final selectedBg = isAlfa
+                            ? AppColors.dangerTint
+                            : AppColors.primaryTint;
+                        final selectedFg =
+                            isAlfa ? AppColors.danger : AppColors.primary;
+                        final borderCol = isSelected
+                            ? (isAlfa
+                                ? AppColors.dangerBorder
+                                : AppColors.primary.withValues(alpha: 0.35))
+                            : AppColors.border;
+
+                        return ChoiceChip(
+                          showCheckmark: opt.key == 'present',
+                          checkmarkColor: AppColors.primary,
+                          label: Text(opt.label),
+                          selected: isSelected,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: AppColors.card,
+                          side: BorderSide(color: borderCol),
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected
+                                ? selectedFg
+                                : AppColors.textSecondary,
+                          ),
+                          selectedColor: selectedBg,
+                          onSelected: (isMutating || isSaving)
+                              ? null
+                              : (_) => onQuickStatusTap!(opt.key),
+                        );
+                      },
                     ),
                 ],
               ),

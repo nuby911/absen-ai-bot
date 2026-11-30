@@ -4,7 +4,7 @@ import logging
 import time as time_perf
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,12 +54,14 @@ from app.schemas import (
     ManualAttendanceResponse,
     ResendWaResponse,
     ScheduleResponse,
+    SemesterRecapResponse,
     SessionStudentAttendanceItem,
     SessionSummaryCounters,
     SessionUnlockRequestCreate,
     SessionUnlockRequestResponse,
     TeacherDashboardResponse,
     TeacherDashboardStats,
+    TeacherRecapCourseItem,
 )
 from app.security import (
     AttemptRateLimiter,
@@ -75,6 +77,11 @@ from app.services.school_rules import (
     get_school_rules,
     get_substitutions_for_date,
     record_audit_log,
+)
+from app.services.semester_recap import (
+    build_semester_recap,
+    list_teacher_recap_courses,
+    render_semester_recap_csv,
 )
 
 logger = logging.getLogger(__name__)
@@ -266,7 +273,7 @@ async def _build_session_detail(
         .join(SchoolClass, Student.class_id == SchoolClass.id)
         .join(Parent, Student.parent_id == Parent.id)
         .where(Attendance.session_id == session_row.id)
-        .order_by(Student.name)
+        .order_by(func.lower(Student.name).asc(), Student.nis.asc())
     )
     attendance_rows = (await db.execute(attendance_stmt)).all()
     attendance_by_student: dict[
@@ -285,7 +292,7 @@ async def _build_session_detail(
         .join(SchoolClass, Student.class_id == SchoolClass.id)
         .join(Parent, Student.parent_id == Parent.id)
         .where(Student.is_active.is_(True))
-        .order_by(Student.name)
+        .order_by(func.lower(Student.name).asc(), Student.nis.asc())
     )
     if session_row.class_id is not None:
         roster_stmt = roster_stmt.where(Student.class_id == session_row.class_id)
@@ -317,6 +324,9 @@ async def _build_session_detail(
                 attendance=att,
             )
         )
+
+    # Guarantee deterministic A-Z alphabetical order regardless of capitalization or merged records
+    items.sort(key=lambda item: (item.student_name.casefold(), item.nis))
 
     sched_end_time: time | None = None
     if session_row.schedule_id is not None:
@@ -1964,4 +1974,70 @@ async def submit_unlock_request(
         admin_note=None,
         unlock_expires_at=None,
         created_at=req.created_at,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Teacher 1-Semester Matrix Recap & Excel CSV Export (Poin 12)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/teacher/recap/courses", response_model=list[TeacherRecapCourseItem])
+async def get_teacher_recap_courses(
+    current_user: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> list[TeacherRecapCourseItem]:
+    """List distinct (class, subject) pairs taught by this teacher (or all for admin)."""
+    return await list_teacher_recap_courses(db, current_user)
+
+
+@router.get("/teacher/recap/semester", response_model=SemesterRecapResponse)
+async def get_teacher_semester_recap(
+    class_id: str = Query(..., min_length=1),
+    subject_name: str = Query(..., min_length=1),
+    semester_id: str | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    current_user: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> SemesterRecapResponse:
+    """Return 1-semester matrix attendance recap for a class & subject (including Inval sessions)."""
+    return await build_semester_recap(
+        db,
+        current_user,
+        class_id=class_id,
+        subject_name=subject_name,
+        semester_id=semester_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+@router.get("/teacher/recap/semester.csv")
+async def export_teacher_semester_recap_csv(
+    class_id: str = Query(..., min_length=1),
+    subject_name: str = Query(..., min_length=1),
+    semester_id: str | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    current_user: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Export Excel-ready UTF-8 BOM ';' CSV of 1-semester matrix attendance recap."""
+    recap = await build_semester_recap(
+        db,
+        current_user,
+        class_id=class_id,
+        subject_name=subject_name,
+        semester_id=semester_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    filename, csv_content = render_semester_recap_csv(recap)
+    return Response(
+        content=csv_content.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )

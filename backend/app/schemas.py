@@ -243,6 +243,7 @@ class SchoolClassCreate(BaseModel):
     """Payload to create an academic class."""
 
     name: str = Field(..., min_length=1, max_length=100)
+    grade_level: int | None = Field(default=None, ge=1, le=3)
     homeroom_teacher_id: str | None = None
 
     @field_validator("name")
@@ -260,6 +261,7 @@ class SchoolClassUpdate(BaseModel):
     """Payload to update an academic class."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
+    grade_level: int | None = Field(default=None, ge=1, le=3)
     homeroom_teacher_id: str | None = None
 
     @field_validator("name")
@@ -278,6 +280,7 @@ class SchoolClassResponse(BaseModel):
 
     id: str
     name: str
+    grade_level: int | None = None
     homeroom_teacher_id: str | None
     homeroom_teacher_name: str | None = None
     student_count: int = 0
@@ -422,6 +425,8 @@ class StudentResponse(BaseModel):
     parent_name: str
     parent_phone_wa: str
     is_active: bool
+    enrollment_status: str = "active"
+    graduated_at: UtcDateTime | None = None
     face_count: int
     last_notified_alfa_count: int = 0
     created_at: UtcDateTime
@@ -1246,3 +1251,199 @@ class DailyReconcileResultResponse(BaseModel):
     absent_alerts_sent: int = 0
     missed_gate_alerts_sent: int = 0
     alfa_warning_alerts_sent: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Academic Semesters, Promotion Maintenance, CSV Import & Semester Matrix Recap
+# ---------------------------------------------------------------------------
+
+
+class AcademicSemesterCreate(BaseModel):
+    """Payload to register a new academic semester."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+    academic_year: str = Field(..., min_length=4, max_length=20)
+    term: Literal["ganjil", "genap"]
+    start_date: date
+    end_date: date
+    is_active: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _strip_required_text(value, "Nama semester")
+
+    @field_validator("academic_year")
+    @classmethod
+    def validate_academic_year(cls, value: str) -> str:
+        return _strip_required_text(value, "Tahun ajaran")
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "AcademicSemesterCreate":
+        if self.end_date < self.start_date:
+            raise ValueError("Tanggal selesai semester tidak boleh lebih awal dari tanggal mulai.")
+        return self
+
+
+class AcademicSemesterUpdate(BaseModel):
+    """Payload to edit an existing academic semester."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    academic_year: str | None = Field(default=None, min_length=4, max_length=20)
+    term: Literal["ganjil", "genap"] | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        return _strip_optional_text(value, "Nama semester")
+
+    @field_validator("academic_year")
+    @classmethod
+    def validate_academic_year(cls, value: str | None) -> str | None:
+        return _strip_optional_text(value, "Tahun ajaran")
+
+
+class AcademicSemesterActivateRequest(BaseModel):
+    """Options when switching the active school semester."""
+
+    reset_alfa_counters: bool = False
+
+
+class AcademicSemesterResponse(BaseModel):
+    """Academic semester metadata."""
+
+    id: str
+    name: str
+    academic_year: str
+    term: str
+    start_date: date
+    end_date: date
+    is_active: bool
+    created_at: UtcDateTime
+
+
+class ClassPromotionMappingItem(BaseModel):
+    """Mapping rule for one source class during odd-semester promotion."""
+
+    source_class_id: str = Field(..., min_length=1)
+    action: Literal["promote", "graduate", "keep"]
+    target_class_id: str | None = None
+    exclude_student_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_mapping(self) -> "ClassPromotionMappingItem":
+        if self.action == "promote":
+            if not self.target_class_id or not self.target_class_id.strip():
+                raise ValueError("Kelas tujuan wajib dipilih saat aksi adalah naik kelas.")
+            if self.target_class_id == self.source_class_id:
+                raise ValueError("Kelas tujuan tidak boleh sama dengan kelas asal.")
+        return self
+
+
+class SemesterPromotionRequest(BaseModel):
+    """Request payload for previewing or executing odd-semester class promotion."""
+
+    source_semester_id: str | None = None
+    target_semester_id: str = Field(..., min_length=1)
+    reset_alfa_counters: bool = True
+    mappings: list[ClassPromotionMappingItem] = Field(..., min_length=1)
+
+
+class ClassPromotionSummaryItem(BaseModel):
+    """Per-class breakdown of promotion/graduation impact."""
+
+    source_class_id: str
+    source_class_name: str
+    action: str
+    target_class_id: str | None = None
+    target_class_name: str | None = None
+    promoted_count: int = 0
+    graduated_count: int = 0
+    retained_count: int = 0
+
+
+class SemesterPromotionResultResponse(BaseModel):
+    """Summary returned by promotion preview or execute endpoints."""
+
+    executed: bool
+    target_semester_id: str
+    target_semester_name: str
+    total_promoted: int = 0
+    total_graduated: int = 0
+    total_retained: int = 0
+    alfa_counters_reset: bool = False
+    class_summaries: list[ClassPromotionSummaryItem] = Field(default_factory=list)
+
+
+class StudentCsvImportRowError(BaseModel):
+    """Row-level validation error during bulk CSV student import."""
+
+    row_number: int
+    nis: str | None = None
+    student_name: str | None = None
+    error: str
+
+
+class StudentCsvImportResponse(BaseModel):
+    """Result returned by dry-run preview or actual execution of CSV student import."""
+
+    dry_run: bool
+    total_rows: int
+    valid_count: int
+    created_students_count: int = 0
+    created_parents_count: int = 0
+    reused_parents_count: int = 0
+    errors: list[StudentCsvImportRowError] = Field(default_factory=list)
+
+
+class TeacherRecapCourseItem(BaseModel):
+    """Distinct (class, subject) combination taught by a teacher."""
+
+    class_id: str
+    class_name: str
+    subject_name: str
+
+
+class SemesterRecapMeetingItem(BaseModel):
+    """Single class meeting column in the 1-semester attendance matrix."""
+
+    session_id: str
+    session_date: date
+    label: str
+    teacher_name: str | None = None
+
+
+class SemesterRecapStudentRow(BaseModel):
+    """One student row (sorted A-Z) in the 1-semester attendance matrix."""
+
+    no: int
+    student_id: str
+    nis: str
+    student_name: str
+    class_name: str
+    statuses: list[str] = Field(default_factory=list)
+    total_meetings: int = 0
+    present_count: int = 0
+    late_count: int = 0
+    permit_count: int = 0
+    sick_count: int = 0
+    absent_count: int = 0
+    attendance_rate: float = 0.0
+
+
+class SemesterRecapResponse(BaseModel):
+    """Complete 1-semester matrix recap for a class and subject."""
+
+    semester_id: str | None = None
+    semester_name: str
+    start_date: date
+    end_date: date
+    class_id: str
+    class_name: str
+    subject_name: str
+    teacher_name: str | None = None
+    meetings: list[SemesterRecapMeetingItem] = Field(default_factory=list)
+    rows: list[SemesterRecapStudentRow] = Field(default_factory=list)

@@ -28,13 +28,17 @@ import { FaceLogLabelModal } from "@/components/evaluation/FaceLogLabelModal";
 import {
   ApiError,
   downloadAttendanceCsv,
+  downloadSemesterRecapCsv,
   getClasses,
   getEvaluationChatbotLogs,
   getEvaluationFaceLogs,
   getEvaluationMetrics,
   getParents,
+  getRecapCourses,
+  getSemesters,
   getStudents,
   updateFaceThreshold,
+  type AcademicSemester,
   type ChatbotDomainFilter,
   type ChatbotLogItem,
   type EvaluationDashboardResponse,
@@ -45,6 +49,7 @@ import {
   type Parent,
   type SchoolClass,
   type Student,
+  type TeacherRecapCourseItem,
 } from "@/lib/api";
 import {
   formatWaPhoneDisplay,
@@ -105,6 +110,13 @@ export default function EvaluationPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [parents, setParents] = useState<Parent[]>([]);
+  const [semesters, setSemesters] = useState<AcademicSemester[]>([]);
+  const [recapCourses, setRecapCourses] = useState<TeacherRecapCourseItem[]>(
+    []
+  );
+  const [selectedSemesterId, setSelectedSemesterId] = useState<string>("");
+  const [selectedCourseKey, setSelectedCourseKey] = useState<string>("");
+  const [exportingSemesterCsv, setExportingSemesterCsv] = useState(false);
 
   // Threshold state — never reset when recapDate changes
   const thresholdInitializedRef = useRef(false);
@@ -152,15 +164,27 @@ export default function EvaluationPage() {
     let cancelled = false;
     async function loadMasters() {
       try {
-        const [studentsRes, classesRes, parentsRes] = await Promise.all([
-          getStudents(),
-          getClasses(),
-          getParents(),
-        ]);
+        const [studentsRes, classesRes, parentsRes, semestersRes, coursesRes] =
+          await Promise.all([
+            getStudents(),
+            getClasses(),
+            getParents(),
+            getSemesters(),
+            getRecapCourses(),
+          ]);
         if (cancelled) return;
         setStudents(studentsRes);
         setClasses(classesRes);
         setParents(parentsRes);
+        setSemesters(semestersRes);
+        setRecapCourses(coursesRes);
+        const activeSem = semestersRes.find((s) => s.is_active) ?? semestersRes[0];
+        if (activeSem) setSelectedSemesterId(activeSem.id);
+        if (coursesRes[0]) {
+          setSelectedCourseKey(
+            `${coursesRes[0].class_id}::${coursesRes[0].subject_name}`
+          );
+        }
       } catch {
         // Primary evaluation fetch surfaces main errors
       }
@@ -416,6 +440,37 @@ export default function EvaluationPage() {
       );
     } finally {
       setExportingCsv(false);
+    }
+  }
+
+  async function handleExportSemesterCsv() {
+    if (!selectedCourseKey) {
+      setErrorMsg("Pilih Kelas & Mata Pelajaran terlebih dahulu.");
+      return;
+    }
+    const separatorIdx = selectedCourseKey.indexOf("::");
+    if (separatorIdx <= 0) return;
+    const classId = selectedCourseKey.slice(0, separatorIdx);
+    const subjectName = selectedCourseKey.slice(separatorIdx + 2);
+    setExportingSemesterCsv(true);
+    setErrorMsg(null);
+    try {
+      await downloadSemesterRecapCsv({
+        class_id: classId,
+        subject_name: subjectName,
+        semester_id: selectedSemesterId || undefined,
+      });
+      setSuccessMsg(
+        `Rekap matriks 1 semester (${subjectName}) berhasil diunduh (CSV pemisah ';').`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal mengunduh rekap matriks 1 semester."
+      );
+    } finally {
+      setExportingSemesterCsv(false);
     }
   }
 
@@ -1131,6 +1186,86 @@ export default function EvaluationPage() {
               </span>
             </p>
           ) : null}
+        </div>
+
+        {/* 1-Semester Matrix CSV Export Bar (Poin 12) */}
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3">
+          <div>
+            <h3 className="text-xs font-bold text-[#0F172A]">
+              Ekspor Rekap Matriks 1 Semester per Kelas &amp; Mata Pelajaran (Excel CSV ;)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Format 3 kelompok kolom (Identitas A–Z, Daftar Pertemuan/Tanggal termasuk sesi Inval, dan Rekapitulasi H/T/I/S/A/%).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="semester-recap-select"
+                  className="block text-[11px] font-semibold text-slate-600"
+                >
+                  Semester
+                </label>
+                <select
+                  id="semester-recap-select"
+                  value={selectedSemesterId}
+                  onChange={(e) => setSelectedSemesterId(e.target.value)}
+                  className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#1E3A8A] focus:outline-none"
+                >
+                  <option value="">Semester Aktif / Default</option>
+                  {semesters.map((sem) => (
+                    <option key={sem.id} value={sem.id}>
+                      {sem.name}
+                      {sem.is_active ? " (Aktif)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="semester-course-select"
+                  className="block text-[11px] font-semibold text-slate-600"
+                >
+                  Kelas &amp; Mata Pelajaran
+                </label>
+                <select
+                  id="semester-course-select"
+                  value={selectedCourseKey}
+                  onChange={(e) => setSelectedCourseKey(e.target.value)}
+                  className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-[#1E3A8A] focus:outline-none"
+                >
+                  {recapCourses.length === 0 ? (
+                    <option value="">Belum ada jadwal mata pelajaran</option>
+                  ) : (
+                    recapCourses.map((c) => {
+                      const val = `${c.class_id}::${c.subject_name}`;
+                      return (
+                        <option key={val} value={val}>
+                          {c.class_name} — {c.subject_name}
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleExportSemesterCsv()}
+              disabled={exportingSemesterCsv || !selectedCourseKey}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#172554] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {exportingSemesterCsv
+                  ? "Mengunduh..."
+                  : "Unduh CSV Matriks 1 Semester"}
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">

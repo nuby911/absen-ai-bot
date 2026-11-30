@@ -608,9 +608,19 @@ export default function MasterDataPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <StatusBadge
-                          tone={student.is_active ? "success" : "neutral"}
+                          tone={
+                            student.enrollment_status === "graduated"
+                              ? "primary"
+                              : student.is_active
+                                ? "success"
+                                : "neutral"
+                          }
                         >
-                          {student.is_active ? "Aktif" : "Nonaktif"}
+                          {student.enrollment_status === "graduated"
+                            ? "Lulus"
+                            : student.is_active
+                              ? "Aktif"
+                              : "Nonaktif"}
                         </StatusBadge>
                       </td>
                       <td className="px-6 py-3.5 text-right">
@@ -795,7 +805,14 @@ export default function MasterDataPage() {
                     return (
                       <tr key={cls.id} className="hover:bg-[#F8FAFC]">
                         <td className="px-6 py-3.5 font-bold text-[#0F172A]">
-                          {cls.name}
+                          <div className="flex items-center gap-2">
+                            <span>{cls.name}</span>
+                            {cls.grade_level != null ? (
+                              <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                Tingkat {cls.grade_level}
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="px-4 py-3.5 text-xs text-slate-600">
                           {cls.homeroom_teacher_name || "Belum ditentukan"}

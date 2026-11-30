@@ -107,12 +107,21 @@ class _ManualAttendanceDialogState extends State<ManualAttendanceDialog> {
 
   List<StudentAttendanceItem> _filteredStudents() {
     final query = _searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return widget.students;
-    return widget.students.where((s) {
-      return s.studentName.toLowerCase().contains(query) ||
-          s.nis.toLowerCase().contains(query) ||
-          s.className.toLowerCase().contains(query);
-    }).toList();
+    final filtered = query.isEmpty
+        ? List<StudentAttendanceItem>.from(widget.students)
+        : widget.students.where((s) {
+            return s.studentName.toLowerCase().contains(query) ||
+                s.nis.toLowerCase().contains(query) ||
+                s.className.toLowerCase().contains(query);
+          }).toList();
+    filtered.sort((a, b) {
+      final cmp = a.studentName.toLowerCase().compareTo(
+            b.studentName.toLowerCase(),
+          );
+      if (cmp != 0) return cmp;
+      return a.nis.compareTo(b.nis);
+    });
+    return filtered;
   }
 
   void _confirm() {

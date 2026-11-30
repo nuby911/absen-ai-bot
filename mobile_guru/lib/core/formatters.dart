@@ -129,17 +129,16 @@ abstract final class AppFormatters {
   static ({Color fg, Color bg}) attendanceStatusColors(String status) {
     switch (status) {
       case 'present':
-        return (fg: AppColors.success, bg: AppColors.successTint);
+        return (fg: AppColors.primary, bg: AppColors.primaryTint);
       case 'late':
-        return (fg: AppColors.warning, bg: AppColors.warningTint);
       case 'permit':
       case 'sick':
-        return (fg: AppColors.primary, bg: AppColors.primaryTint);
+        return (fg: AppColors.textPrimary, bg: AppColors.surfaceSubtle);
       case 'absent':
         return (fg: AppColors.danger, bg: AppColors.dangerTint);
       case 'unrecorded':
       default:
-        return (fg: AppColors.textSecondary, bg: const Color(0xFFF1F5F9));
+        return (fg: AppColors.textMuted, bg: AppColors.background);
     }
   }
 }

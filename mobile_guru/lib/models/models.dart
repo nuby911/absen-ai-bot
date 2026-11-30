@@ -467,6 +467,31 @@ class StudentAttendanceItem {
   final String? waStatus;
   final DateTime? waNotifiedAt;
 
+  StudentAttendanceItem copyWith({
+    String? attendanceId,
+    String? status,
+    String? verificationMethod,
+    DateTime? scannedAt,
+    String? waStatus,
+    bool clearWaStatus = false,
+  }) {
+    return StudentAttendanceItem(
+      studentId: studentId,
+      nis: nis,
+      studentName: studentName,
+      classId: classId,
+      className: className,
+      parentPhoneWa: parentPhoneWa,
+      attendanceId: attendanceId ?? this.attendanceId,
+      status: status ?? this.status,
+      verificationMethod: verificationMethod ?? this.verificationMethod,
+      scannedAt: scannedAt ?? this.scannedAt,
+      similarityScore: similarityScore,
+      waStatus: clearWaStatus ? null : (waStatus ?? this.waStatus),
+      waNotifiedAt: waNotifiedAt,
+    );
+  }
+
   factory StudentAttendanceItem.fromJson(Map<String, dynamic> json) {
     return StudentAttendanceItem(
       studentId: json['student_id'] as String,
@@ -545,6 +570,32 @@ class SessionDetail {
   }
 
   String get displayClassName => className ?? 'Semua Kelas (Gerbang)';
+
+  SessionDetail copyWith({
+    SessionSummaryCounters? summary,
+    List<StudentAttendanceItem>? students,
+  }) {
+    return SessionDetail(
+      id: id,
+      classId: classId,
+      className: className,
+      teacherId: teacherId,
+      teacherName: teacherName,
+      scheduleId: scheduleId,
+      subjectName: subjectName,
+      sessionType: sessionType,
+      sessionDate: sessionDate,
+      expectedStartTime: expectedStartTime,
+      endTime: endTime,
+      lateToleranceMinutes: lateToleranceMinutes,
+      openedAt: openedAt,
+      closedAt: closedAt,
+      unlockedUntil: unlockedUntil,
+      status: status,
+      summary: summary ?? this.summary,
+      students: students ?? this.students,
+    );
+  }
 
   SessionSummary toSummary() {
     return SessionSummary(
@@ -966,6 +1017,187 @@ class UnlockRequestItem {
       adminNote: json['admin_note'] as String?,
       unlockExpiresAt: _parseNullableDateTime(json['unlock_expires_at']),
       createdAt: _parseRequiredDateTime(json['created_at']),
+    );
+  }
+}
+
+/// Periode semester akademik (`AcademicSemesterResponse`).
+class AcademicSemesterItem {
+  const AcademicSemesterItem({
+    required this.id,
+    required this.name,
+    required this.academicYear,
+    required this.term,
+    required this.startDate,
+    required this.endDate,
+    required this.isActive,
+  });
+
+  final String id;
+  final String name;
+  final String academicYear;
+  final String term;
+  final String startDate;
+  final String endDate;
+  final bool isActive;
+
+  factory AcademicSemesterItem.fromJson(Map<String, dynamic> json) {
+    return AcademicSemesterItem(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      academicYear: json['academic_year'] as String? ?? '',
+      term: json['term'] as String? ?? 'ganjil',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      isActive: json['is_active'] as bool? ?? false,
+    );
+  }
+}
+
+/// Pasangan kelas & mata pelajaran yang diajar guru (`TeacherRecapCourseItem`).
+class TeacherRecapCourseItem {
+  const TeacherRecapCourseItem({
+    required this.classId,
+    required this.className,
+    required this.subjectName,
+  });
+
+  final String classId;
+  final String className;
+  final String subjectName;
+
+  String get key => '$classId::$subjectName';
+  String get label => '$className • $subjectName';
+
+  factory TeacherRecapCourseItem.fromJson(Map<String, dynamic> json) {
+    return TeacherRecapCourseItem(
+      classId: json['class_id'] as String,
+      className: json['class_name'] as String,
+      subjectName: json['subject_name'] as String,
+    );
+  }
+}
+
+/// Kolom tanggal pertemuan pada rekap matriks 1 semester.
+class SemesterRecapMeetingItem {
+  const SemesterRecapMeetingItem({
+    required this.sessionId,
+    required this.sessionDate,
+    required this.label,
+    this.teacherName,
+  });
+
+  final String sessionId;
+  final String sessionDate;
+  final String label;
+  final String? teacherName;
+
+  factory SemesterRecapMeetingItem.fromJson(Map<String, dynamic> json) {
+    return SemesterRecapMeetingItem(
+      sessionId: json['session_id'] as String,
+      sessionDate: json['session_date'] as String,
+      label: json['label'] as String,
+      teacherName: json['teacher_name'] as String?,
+    );
+  }
+}
+
+/// Baris satu siswa (terurut A–Z) pada rekap matriks 1 semester.
+class SemesterRecapStudentRow {
+  const SemesterRecapStudentRow({
+    required this.no,
+    required this.studentId,
+    required this.nis,
+    required this.studentName,
+    required this.className,
+    required this.statuses,
+    required this.totalMeetings,
+    required this.presentCount,
+    required this.lateCount,
+    required this.permitCount,
+    required this.sickCount,
+    required this.absentCount,
+    required this.attendanceRate,
+  });
+
+  final int no;
+  final String studentId;
+  final String nis;
+  final String studentName;
+  final String className;
+  final List<String> statuses;
+  final int totalMeetings;
+  final int presentCount;
+  final int lateCount;
+  final int permitCount;
+  final int sickCount;
+  final int absentCount;
+  final double attendanceRate;
+
+  factory SemesterRecapStudentRow.fromJson(Map<String, dynamic> json) {
+    final rawStatuses = json['statuses'] as List<dynamic>? ?? const [];
+    return SemesterRecapStudentRow(
+      no: _asInt(json['no']),
+      studentId: json['student_id'] as String,
+      nis: json['nis'] as String,
+      studentName: json['student_name'] as String,
+      className: json['class_name'] as String,
+      statuses: rawStatuses.map((e) => e.toString()).toList(),
+      totalMeetings: _asInt(json['total_meetings']),
+      presentCount: _asInt(json['present_count']),
+      lateCount: _asInt(json['late_count']),
+      permitCount: _asInt(json['permit_count']),
+      sickCount: _asInt(json['sick_count']),
+      absentCount: _asInt(json['absent_count']),
+      attendanceRate: _asDouble(json['attendance_rate']),
+    );
+  }
+}
+
+/// Data lengkap rekap matriks 1 semester per kelas & mata pelajaran.
+class SemesterRecapData {
+  const SemesterRecapData({
+    required this.semesterId,
+    required this.semesterName,
+    required this.startDate,
+    required this.endDate,
+    required this.classId,
+    required this.className,
+    required this.subjectName,
+    required this.teacherName,
+    required this.meetings,
+    required this.rows,
+  });
+
+  final String? semesterId;
+  final String semesterName;
+  final String startDate;
+  final String endDate;
+  final String classId;
+  final String className;
+  final String subjectName;
+  final String? teacherName;
+  final List<SemesterRecapMeetingItem> meetings;
+  final List<SemesterRecapStudentRow> rows;
+
+  factory SemesterRecapData.fromJson(Map<String, dynamic> json) {
+    final rawMeetings = json['meetings'] as List<dynamic>? ?? const [];
+    final rawRows = json['rows'] as List<dynamic>? ?? const [];
+    return SemesterRecapData(
+      semesterId: json['semester_id'] as String?,
+      semesterName: json['semester_name'] as String? ?? '-',
+      startDate: json['start_date'] as String? ?? '',
+      endDate: json['end_date'] as String? ?? '',
+      classId: json['class_id'] as String,
+      className: json['class_name'] as String,
+      subjectName: json['subject_name'] as String,
+      teacherName: json['teacher_name'] as String?,
+      meetings: rawMeetings
+          .map((e) => SemesterRecapMeetingItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      rows: rawRows
+          .map((e) => SemesterRecapStudentRow.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

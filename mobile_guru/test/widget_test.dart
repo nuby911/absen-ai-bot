@@ -250,17 +250,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Mulai Scan Wajah →'), findsNothing);
-    expect(find.text('Rubby Ibnu Anantara'), findsOneWidget);
-    expect(find.text('WA Ortu ✓'), findsOneWidget);
+    expect(find.text('Deni Prawira'), findsOneWidget);
     expect(find.text('Input Manual'), findsOneWidget);
     expect(find.text('Tutup Sesi Kelas'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.text('Deni Prawira'),
+      find.text('Rubby Ibnu Anantara'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Deni Prawira'), findsOneWidget);
+    expect(find.text('Rubby Ibnu Anantara'), findsOneWidget);
+    expect(find.text('WA Ortu ✓'), findsOneWidget);
   });
 
   testWidgets('LoginScreen server config dialog opens, updates URL, and disposes cleanly', (
@@ -430,6 +430,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('Buka Sesi'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Buka Sesi'));
     await tester.pumpAndSettle();
 

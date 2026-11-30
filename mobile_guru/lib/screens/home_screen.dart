@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../models/models.dart';
 import '../widgets/kiosk_pin_setup_dialog.dart';
 import 'login_screen.dart';
+import 'recap_screen.dart';
 import 'session_detail_screen.dart';
 
 /// Builder opsional untuk menghubungkan `KioskScannerScreen` di Task 10.
@@ -41,6 +42,7 @@ class HomeScreen extends StatefulWidget {
     this.kioskScannerBuilder,
     this.leaveVerificationBuilder,
     this.pinPromptBuilder,
+    this.csvExporter,
   });
 
   final ApiClient apiClient;
@@ -48,6 +50,7 @@ class HomeScreen extends StatefulWidget {
   final KioskScannerBuilder? kioskScannerBuilder;
   final LeaveVerificationTabBuilder? leaveVerificationBuilder;
   final ManualPinPromptBuilder? pinPromptBuilder;
+  final CsvExportHandler? csvExporter;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -245,7 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _selectTab(int index) {
     setState(() {
-      _currentTab = index.clamp(0, 1);
+      _currentTab = index.clamp(0, 2);
     });
     if (index == 0) {
       _loadDashboard();
@@ -273,9 +276,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: IndexedStack(
-        index: _currentTab.clamp(0, 1),
+        index: _currentTab.clamp(0, 2),
         children: [
           _buildDashboardTab(),
+          RecapScreen(
+            apiClient: widget.apiClient,
+            csvExporter: widget.csvExporter,
+          ),
           _ProfilePinTab(
             apiClient: widget.apiClient,
             user: _user,
@@ -286,8 +293,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentTab.clamp(0, 1),
+        selectedIndex: _currentTab.clamp(0, 2),
         backgroundColor: AppColors.card,
+        surfaceTintColor: Colors.transparent,
         indicatorColor: AppColors.primaryTint,
         onDestinationSelected: _selectTab,
         destinations: const [
@@ -295,6 +303,14 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded, color: AppColors.primary),
             label: 'Beranda',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.table_chart_outlined),
+            selectedIcon: Icon(
+              Icons.table_chart_rounded,
+              color: AppColors.primary,
+            ),
+            label: 'Rekap',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline),
@@ -653,29 +669,22 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(20, topInset + 18, 20, 22),
+      padding: EdgeInsets.fromLTRB(20, topInset + 16, 12, 18),
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.primary, AppColors.primaryDark],
-        ),
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(24),
-          bottomRight: Radius.circular(24),
-        ),
+        color: AppColors.card,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(
         children: [
           CircleAvatar(
-            radius: 25,
-            backgroundColor: Colors.white.withValues(alpha: 0.2),
+            radius: 23,
+            backgroundColor: AppColors.primaryTint,
             child: Text(
               AppFormatters.initials(teacherName),
               style: const TextStyle(
-                color: Colors.white,
+                color: AppColors.primary,
                 fontWeight: FontWeight.w700,
-                fontSize: 16,
+                fontSize: 15,
               ),
             ),
           ),
@@ -684,11 +693,11 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'Selamat Bertugas,',
                   style: TextStyle(
                     fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.85),
+                    color: AppColors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -697,18 +706,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+                    fontSize: 17.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.calendar_today_outlined,
                       size: 13,
-                      color: Colors.white.withValues(alpha: 0.85),
+                      color: AppColors.textSecondary,
                     ),
                     const SizedBox(width: 5),
                     Flexible(
@@ -716,9 +725,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         dateLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.9),
+                          color: AppColors.textSecondary,
                         ),
                       ),
                     ),
@@ -730,7 +739,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             tooltip: 'Muat Ulang',
             onPressed: _isLoading ? null : _loadDashboard,
-            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.primary),
           ),
         ],
       ),
@@ -819,8 +828,8 @@ class _HomeScreenState extends State<HomeScreen> {
             title: 'Hadir',
             value: presentRate,
             subtitle: stats == null ? '' : '${stats.presentCount} tepat waktu',
-            accentColor: AppColors.success,
-            tintColor: AppColors.successTint,
+            accentColor: AppColors.primary,
+            tintColor: AppColors.primaryTint,
             icon: Icons.check_circle_outline,
           ),
         ),
@@ -830,24 +839,20 @@ class _HomeScreenState extends State<HomeScreen> {
             title: 'Terlambat',
             value: lateCount,
             subtitle: 'siswa hari ini',
-            accentColor: AppColors.warning,
-            tintColor: AppColors.warningTint,
+            accentColor: AppColors.textSecondary,
+            tintColor: AppColors.surfaceSubtle,
             icon: Icons.schedule_rounded,
           ),
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: InkWell(
-            onTap: () => _selectTab(1),
-            borderRadius: BorderRadius.circular(16),
-            child: _KpiCard(
-              title: 'Izin Pending',
-              value: pendingCount,
-              subtitle: 'perlu verifikasi',
-              accentColor: AppColors.danger,
-              tintColor: AppColors.dangerTint,
-              icon: Icons.mark_email_unread_outlined,
-            ),
+          child: _KpiCard(
+            title: 'Izin Pending',
+            value: pendingCount,
+            subtitle: 'perlu verifikasi',
+            accentColor: AppColors.textSecondary,
+            tintColor: AppColors.surfaceSubtle,
+            icon: Icons.mark_email_unread_outlined,
           ),
         ),
       ],

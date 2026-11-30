@@ -51,6 +51,7 @@ export interface TeacherUpdate {
 export interface SchoolClass {
   id: string;
   name: string;
+  grade_level: number | null;
   homeroom_teacher_id: string | null;
   homeroom_teacher_name: string | null;
   student_count: number;
@@ -59,11 +60,13 @@ export interface SchoolClass {
 
 export interface SchoolClassCreate {
   name: string;
+  grade_level?: number | null;
   homeroom_teacher_id?: string | null;
 }
 
 export interface SchoolClassUpdate {
   name?: string;
+  grade_level?: number | null;
   homeroom_teacher_id?: string | null;
 }
 
@@ -94,6 +97,8 @@ export interface Student {
   parent_name: string;
   parent_phone_wa: string;
   is_active: boolean;
+  enrollment_status?: string;
+  graduated_at?: string | null;
   face_count: number;
   created_at: string;
 }
@@ -1128,4 +1133,283 @@ export async function triggerDailyReconcile(params?: {
   return apiRequest<DailyReconcileResult>(`/admin/reconcile-daily${queryStr}`, {
     method: "POST",
   });
+}
+
+// ---------------------------------------------------------------------------
+// Academic Semesters, Odd-Semester Class Promotion, CSV Import & Matrix Recap
+// ---------------------------------------------------------------------------
+
+export interface AcademicSemester {
+  id: string;
+  name: string;
+  academic_year: string;
+  term: "ganjil" | "genap" | string;
+  start_date: string;
+  end_date: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AcademicSemesterCreate {
+  name: string;
+  academic_year: string;
+  term: "ganjil" | "genap";
+  start_date: string;
+  end_date: string;
+  is_active?: boolean;
+}
+
+export interface AcademicSemesterUpdate {
+  name?: string;
+  academic_year?: string;
+  term?: "ganjil" | "genap";
+  start_date?: string;
+  end_date?: string;
+  is_active?: boolean;
+}
+
+export interface ClassPromotionMappingItem {
+  source_class_id: string;
+  action: "promote" | "graduate" | "keep";
+  target_class_id?: string | null;
+  exclude_student_ids?: string[];
+}
+
+export interface SemesterPromotionRequest {
+  source_semester_id?: string | null;
+  target_semester_id: string;
+  reset_alfa_counters?: boolean;
+  mappings: ClassPromotionMappingItem[];
+}
+
+export interface ClassPromotionSummaryItem {
+  source_class_id: string;
+  source_class_name: string;
+  action: string;
+  target_class_id: string | null;
+  target_class_name: string | null;
+  promoted_count: number;
+  graduated_count: number;
+  retained_count: number;
+}
+
+export interface SemesterPromotionResult {
+  executed: boolean;
+  target_semester_id: string;
+  target_semester_name: string;
+  total_promoted: number;
+  total_graduated: number;
+  total_retained: number;
+  alfa_counters_reset: boolean;
+  class_summaries: ClassPromotionSummaryItem[];
+}
+
+export interface StudentCsvImportRowError {
+  row_number: number;
+  nis: string | null;
+  student_name: string | null;
+  error: string;
+}
+
+export interface StudentCsvImportResponse {
+  dry_run: boolean;
+  total_rows: number;
+  valid_count: number;
+  created_students_count: number;
+  created_parents_count: number;
+  reused_parents_count: number;
+  errors: StudentCsvImportRowError[];
+}
+
+export interface TeacherRecapCourseItem {
+  class_id: string;
+  class_name: string;
+  subject_name: string;
+}
+
+export interface SemesterRecapMeetingItem {
+  session_id: string;
+  session_date: string;
+  label: string;
+  teacher_name: string | null;
+}
+
+export interface SemesterRecapStudentRow {
+  no: number;
+  student_id: string;
+  nis: string;
+  student_name: string;
+  class_name: string;
+  statuses: string[];
+  total_meetings: number;
+  present_count: number;
+  late_count: number;
+  permit_count: number;
+  sick_count: number;
+  absent_count: number;
+  attendance_rate: number;
+}
+
+export interface SemesterRecapResponse {
+  semester_id: string | null;
+  semester_name: string;
+  start_date: string;
+  end_date: string;
+  class_id: string;
+  class_name: string;
+  subject_name: string;
+  teacher_name: string | null;
+  meetings: SemesterRecapMeetingItem[];
+  rows: SemesterRecapStudentRow[];
+}
+
+export async function getSemesters(): Promise<AcademicSemester[]> {
+  return apiRequest<AcademicSemester[]>("/semesters", { method: "GET" });
+}
+
+export async function createSemester(
+  payload: AcademicSemesterCreate
+): Promise<AcademicSemester> {
+  return apiRequest<AcademicSemester>("/admin/semesters", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function updateSemester(
+  semesterId: string,
+  payload: AcademicSemesterUpdate
+): Promise<AcademicSemester> {
+  return apiRequest<AcademicSemester>(
+    `/admin/semesters/${encodeURIComponent(semesterId)}`,
+    {
+      method: "PUT",
+      body: payload,
+    }
+  );
+}
+
+export async function activateSemester(
+  semesterId: string,
+  resetAlfaCounters = false
+): Promise<AcademicSemester> {
+  return apiRequest<AcademicSemester>(
+    `/admin/semesters/${encodeURIComponent(semesterId)}/activate`,
+    {
+      method: "POST",
+      body: { reset_alfa_counters: resetAlfaCounters },
+    }
+  );
+}
+
+export async function previewSemesterPromotion(
+  payload: SemesterPromotionRequest
+): Promise<SemesterPromotionResult> {
+  return apiRequest<SemesterPromotionResult>("/admin/semesters/promote/preview", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function executeSemesterPromotion(
+  payload: SemesterPromotionRequest
+): Promise<SemesterPromotionResult> {
+  return apiRequest<SemesterPromotionResult>("/admin/semesters/promote/execute", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function importStudentsCsv(
+  file: File,
+  dryRun = false
+): Promise<StudentCsvImportResponse> {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  return apiRequest<StudentCsvImportResponse>(
+    `/admin/students/import-csv?dry_run=${dryRun ? "true" : "false"}`,
+    {
+      method: "POST",
+      body: formData,
+      timeoutMs: FACE_UPLOAD_TIMEOUT_MS,
+    }
+  );
+}
+
+export async function getRecapCourses(): Promise<TeacherRecapCourseItem[]> {
+  return apiRequest<TeacherRecapCourseItem[]>("/teacher/recap/courses", {
+    method: "GET",
+  });
+}
+
+export async function getSemesterRecap(params: {
+  class_id: string;
+  subject_name: string;
+  semester_id?: string;
+}): Promise<SemesterRecapResponse> {
+  const qs = new URLSearchParams();
+  qs.set("class_id", params.class_id);
+  qs.set("subject_name", params.subject_name);
+  if (params.semester_id) qs.set("semester_id", params.semester_id);
+  return apiRequest<SemesterRecapResponse>(
+    `/teacher/recap/semester?${qs.toString()}`,
+    { method: "GET" }
+  );
+}
+
+export async function downloadSemesterRecapCsv(params: {
+  class_id: string;
+  subject_name: string;
+  semester_id?: string;
+}): Promise<void> {
+  const qs = new URLSearchParams();
+  qs.set("class_id", params.class_id);
+  qs.set("subject_name", params.subject_name);
+  if (params.semester_id) qs.set("semester_id", params.semester_id);
+
+  const headers = new Headers();
+  const token = getAccessToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetchWithTimeout(
+    `${API_BASE_URL}/teacher/recap/semester.csv?${qs.toString()}`,
+    { method: "GET", headers },
+    DEFAULT_TIMEOUT_MS,
+    "Tidak dapat mengunduh rekap CSV 1 semester. Pastikan backend aktif."
+  );
+
+  if (response.status === 401) {
+    redirectToLoginOnUnauthorized();
+    throw new ApiError(401, "Sesi Anda telah berakhir.");
+  }
+
+  if (!response.ok) {
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    throw new ApiError(
+      response.status,
+      extractErrorMessage(parsed, response.status),
+      parsed
+    );
+  }
+
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || "rekap-semester.csv";
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }

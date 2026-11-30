@@ -61,6 +61,7 @@ class SchoolClass(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    grade_level: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     homeroom_teacher_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -112,6 +113,12 @@ class Student(Base):
         String(36), ForeignKey("parents.id"), nullable=False, index=True
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    enrollment_status: Mapped[str] = mapped_column(
+        String(20), default="active", nullable=False
+    )
+    graduated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_notified_alfa_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
@@ -467,6 +474,50 @@ class DailyParentAlertLog(Base):
     alert_type: Mapped[str] = mapped_column(String(50), nullable=False)
     message_preview: Mapped[str] = mapped_column(Text, nullable=False)
     wa_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+
+class AcademicSemester(Base):
+    """School academic semester period (Ganjil/Genap) used for maintenance & 1-semester recaps."""
+
+    __tablename__ = "academic_semesters"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(20), nullable=False)
+    term: Mapped[str] = mapped_column(String(16), nullable=False)  # ganjil | genap
+    start_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now, nullable=False
+    )
+
+
+class StudentEnrollmentHistory(Base):
+    """Per-semester snapshot of each student's class placement & promotion/graduation outcome."""
+
+    __tablename__ = "student_enrollment_histories"
+    __table_args__ = (
+        UniqueConstraint("semester_id", "student_id", name="uq_enrollment_semester_student"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    semester_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("academic_semesters.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    class_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("classes.id"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), default="active", nullable=False
+    )  # active | promoted | retained | graduated
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
     )

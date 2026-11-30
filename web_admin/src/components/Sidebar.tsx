@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   CalendarCog,
+  GraduationCap,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -47,6 +48,12 @@ const NAV_ITEMS = [
     label: "Aturan, Libur & Inval",
     description: "Jam gerbang, tanggal merah & pengganti",
     icon: CalendarCog,
+  },
+  {
+    href: "/semesters",
+    label: "Semester & Kenaikan",
+    description: "Periode, naik kelas & import siswa",
+    icon: GraduationCap,
   },
   {
     href: "/unlock-requests",

@@ -214,17 +214,10 @@ class _LoginScreenState extends State<LoginScreen> {
     final topInset = MediaQuery.of(context).padding.top;
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(24, topInset + 28, 24, 56),
+      padding: EdgeInsets.fromLTRB(24, topInset + 28, 24, 52),
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.primary, AppColors.primaryDark],
-        ),
-        borderRadius: BorderRadius.only(
-          bottomLeft: Radius.circular(28),
-          bottomRight: Radius.circular(28),
-        ),
+        color: AppColors.card,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,20 +225,27 @@ class _LoginScreenState extends State<LoginScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
+              color: AppColors.primaryTint,
               borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: AppColors.primary.withValues(alpha: 0.18),
+              ),
             ),
             child: const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.face_retouching_natural, color: Colors.white, size: 16),
+                Icon(
+                  Icons.face_retouching_natural,
+                  color: AppColors.primary,
+                  size: 16,
+                ),
                 SizedBox(width: 6),
                 Text(
                   'Presensi Wajah & Verifikasi Guru',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: AppColors.primary,
                     fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
@@ -257,17 +257,17 @@ class _LoginScreenState extends State<LoginScreen> {
             style: TextStyle(
               fontSize: 28,
               fontWeight: FontWeight.w800,
-              color: Colors.white,
+              color: AppColors.textPrimary,
               letterSpacing: -0.4,
             ),
           ),
           const SizedBox(height: 6),
-          Text(
+          const Text(
             'Masuk untuk mengelola sesi presensi wajah, izin siswa, dan notifikasi WhatsApp orang tua.',
             style: TextStyle(
               fontSize: 14,
               height: 1.45,
-              color: Colors.white.withValues(alpha: 0.88),
+              color: AppColors.textSecondary,
             ),
           ),
         ],

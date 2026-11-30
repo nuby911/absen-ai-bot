@@ -597,6 +597,79 @@ class ApiClient {
   }
 
   // ---------------------------------------------------------------------------
+  // Semester Akademik & Rekap Matriks 1 Semester Guru (Poin 11 & 12)
+  // ---------------------------------------------------------------------------
+
+  Future<List<AcademicSemesterItem>> getSemesters() async {
+    final data = await _request<List<dynamic>>(
+      () => _dio.get<dynamic>('/semesters'),
+    );
+    return data
+        .map((item) => AcademicSemesterItem.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<TeacherRecapCourseItem>> getTeacherRecapCourses() async {
+    final data = await _request<List<dynamic>>(
+      () => _dio.get<dynamic>('/teacher/recap/courses'),
+    );
+    return data
+        .map((item) => TeacherRecapCourseItem.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<SemesterRecapData> getSemesterRecap({
+    required String classId,
+    required String subjectName,
+    String? semesterId,
+  }) async {
+    final query = <String, dynamic>{
+      'class_id': classId,
+      'subject_name': subjectName,
+      if (semesterId != null && semesterId.isNotEmpty) 'semester_id': semesterId,
+    };
+    final data = await _request<Map<String, dynamic>>(
+      () => _dio.get<dynamic>('/teacher/recap/semester', queryParameters: query),
+    );
+    return SemesterRecapData.fromJson(data);
+  }
+
+  Future<({String filename, List<int> bytes})> downloadSemesterRecapCsv({
+    required String classId,
+    required String subjectName,
+    String? semesterId,
+  }) async {
+    final query = <String, dynamic>{
+      'class_id': classId,
+      'subject_name': subjectName,
+      if (semesterId != null && semesterId.isNotEmpty) 'semester_id': semesterId,
+    };
+    try {
+      final response = await _dio.get<List<int>>(
+        '/teacher/recap/semester.csv',
+        queryParameters: query,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw const ApiException(
+          statusCode: 500,
+          message: 'Berkas CSV rekap kosong.',
+        );
+      }
+      final disposition = response.headers.value('content-disposition') ?? '';
+      final match = RegExp(
+        r'filename="?([^";]+)"?',
+        caseSensitive: false,
+      ).firstMatch(disposition);
+      final filename = match?.group(1) ?? 'rekap-semester.csv';
+      return (filename: filename, bytes: bytes);
+    } on DioException catch (exc) {
+      throw _mapDioException(exc);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Internal HTTP Error Handling
   // ---------------------------------------------------------------------------
 

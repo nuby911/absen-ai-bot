@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// Palet warna resmi SmartSchool AI sesuai desain Figma.
+/// Palet warna selaras SmartSchool AI: Putih, Slate Netral, Biru Navy tunggal,
+/// serta aksen merah tipis khusus status Alfa dan peringatan galat.
 abstract final class AppColors {
-  static const Color primary = Color(0xFF1D4ED8);
-  static const Color primaryDark = Color(0xFF1E3A8A);
+  static const Color primary = Color(0xFF1E3A8A);
+  static const Color primaryDark = Color(0xFF172554);
   static const Color primaryTint = Color(0xFFEFF6FF);
 
   static const Color background = Color(0xFFF8FAFC);
+  static const Color surfaceSubtle = Color(0xFFF1F5F9);
   static const Color card = Color(0xFFFFFFFF);
   static const Color border = Color(0xFFE2E8F0);
 
@@ -14,12 +16,14 @@ abstract final class AppColors {
   static const Color kioskViewport = Color(0xFF1E293B);
   static const Color kioskCyan = Color(0xFF38BDF8);
 
-  static const Color success = Color(0xFF10B981);
-  static const Color successTint = Color(0xFFECFDF5);
-  static const Color warning = Color(0xFFF59E0B);
-  static const Color warningTint = Color(0xFFFFFBEB);
-  static const Color danger = Color(0xFFEF4444);
+  // Diselaraskan ke palet Navy & Slate agar tampilan tidak penuh warna pelangi.
+  static const Color success = Color(0xFF1E3A8A);
+  static const Color successTint = Color(0xFFEFF6FF);
+  static const Color warning = Color(0xFF475569);
+  static const Color warningTint = Color(0xFFF1F5F9);
+  static const Color danger = Color(0xFFB91C1C);
   static const Color dangerTint = Color(0xFFFEF2F2);
+  static const Color dangerBorder = Color(0xFFFECACA);
 
   static const Color textPrimary = Color(0xFF0F172A);
   static const Color textSecondary = Color(0xFF475569);
@@ -46,15 +50,18 @@ abstract final class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: AppColors.background,
       appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
+        backgroundColor: AppColors.card,
+        foregroundColor: AppColors.textPrimary,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         centerTitle: false,
         titleTextStyle: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.w700,
-          color: Colors.white,
+          color: AppColors.textPrimary,
         ),
+        shape: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       cardTheme: CardThemeData(
         color: AppColors.card,

@@ -47,6 +47,10 @@ from app.providers.whatsapp import (
     get_whatsapp_provider,
 )
 from app.schemas import (
+    AcademicSemesterActivateRequest,
+    AcademicSemesterCreate,
+    AcademicSemesterResponse,
+    AcademicSemesterUpdate,
     ChatbotEvaluationMetrics,
     ChatbotLogItem,
     ChatbotSimulateRequest,
@@ -76,10 +80,13 @@ from app.schemas import (
     SchoolHolidayResponse,
     SchoolRulesSettingsResponse,
     SchoolRulesSettingsUpdateRequest,
+    SemesterPromotionRequest,
+    SemesterPromotionResultResponse,
     SessionAuditLogResponse,
     SessionUnlockRequestResponse,
     SessionUnlockReviewRequest,
     StudentCreate,
+    StudentCsvImportResponse,
     StudentResponse,
     StudentUpdate,
     TeacherCreate,
@@ -100,6 +107,14 @@ from app.services.school_rules import (
     run_daily_end_of_day_notifications,
     save_school_rules,
     utc_now,
+)
+from app.services.semester_maintenance import (
+    activate_semester,
+    create_semester,
+    import_students_csv,
+    list_semesters,
+    preview_or_execute_promotion,
+    update_semester,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["admin"])
@@ -386,6 +401,7 @@ async def _query_classes(
         SchoolClassResponse(
             id=school_class.id,
             name=school_class.name,
+            grade_level=school_class.grade_level,
             homeroom_teacher_id=school_class.homeroom_teacher_id,
             homeroom_teacher_name=teacher_name,
             student_count=int(student_count or 0),
@@ -420,7 +436,7 @@ async def _query_students(
         .join(SchoolClass, Student.class_id == SchoolClass.id)
         .join(Parent, Student.parent_id == Parent.id)
         .outerjoin(face_count_subq, Student.id == face_count_subq.c.student_id)
-        .order_by(Student.name)
+        .order_by(func.lower(Student.name).asc(), Student.nis.asc())
     )
     if class_id is not None:
         stmt = stmt.where(Student.class_id == class_id)
@@ -441,6 +457,8 @@ async def _query_students(
             parent_name=parent_name,
             parent_phone_wa=parent_phone_wa,
             is_active=student.is_active,
+            enrollment_status=student.enrollment_status,
+            graduated_at=student.graduated_at,
             face_count=int(face_count or 0),
             last_notified_alfa_count=student.last_notified_alfa_count,
             created_at=student.created_at,
@@ -680,6 +698,7 @@ async def create_class(
 
     school_class = SchoolClass(
         name=payload.name,
+        grade_level=payload.grade_level,
         homeroom_teacher_id=payload.homeroom_teacher_id,
     )
     db.add(school_class)
@@ -700,6 +719,8 @@ async def update_class(
     if "name" in payload.model_fields_set and payload.name is not None:
         await _ensure_unique_class_name(db, payload.name, exclude_id=class_id)
         school_class.name = payload.name
+    if "grade_level" in payload.model_fields_set:
+        school_class.grade_level = payload.grade_level
     if "homeroom_teacher_id" in payload.model_fields_set:
         if payload.homeroom_teacher_id is not None:
             await _validate_teacher_user(
@@ -2382,3 +2403,106 @@ async def trigger_daily_reconcile(
         force=force,
     )
     return DailyReconcileResultResponse(**result)
+
+
+# ---------------------------------------------------------------------------
+# Academic Semesters, Odd-Semester Class Promotion & CSV Student Import (Poin 11)
+# ---------------------------------------------------------------------------
+
+MAX_CSV_IMPORT_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+@router.get("/semesters", response_model=list[AcademicSemesterResponse])
+async def list_academic_semesters(
+    _: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+) -> list[AcademicSemesterResponse]:
+    """List academic semesters ordered by active first, then most recent start date."""
+    return await list_semesters(db)
+
+
+@router.post(
+    "/admin/semesters",
+    response_model=AcademicSemesterResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_academic_semester(
+    payload: AcademicSemesterCreate,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AcademicSemesterResponse:
+    """Create a new academic semester (admin only)."""
+    return await create_semester(db, payload)
+
+
+@router.put("/admin/semesters/{semester_id}", response_model=AcademicSemesterResponse)
+async def update_academic_semester(
+    semester_id: str,
+    payload: AcademicSemesterUpdate,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AcademicSemesterResponse:
+    """Update an existing academic semester (admin only)."""
+    return await update_semester(db, semester_id, payload)
+
+
+@router.post("/admin/semesters/{semester_id}/activate", response_model=AcademicSemesterResponse)
+async def activate_academic_semester(
+    semester_id: str,
+    payload: AcademicSemesterActivateRequest | None = None,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AcademicSemesterResponse:
+    """Activate an academic semester and optionally reset active student SP Alfa counters."""
+    reset_flag = payload.reset_alfa_counters if payload is not None else False
+    return await activate_semester(
+        db,
+        semester_id,
+        reset_alfa_counters=reset_flag,
+        actor=admin_user,
+    )
+
+
+@router.post("/admin/semesters/promote/preview", response_model=SemesterPromotionResultResponse)
+async def preview_semester_promotion(
+    payload: SemesterPromotionRequest,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SemesterPromotionResultResponse:
+    """Dry-run odd-semester class promotion & graduation without modifying the database."""
+    return await preview_or_execute_promotion(db, payload, execute=False, actor=admin_user)
+
+
+@router.post("/admin/semesters/promote/execute", response_model=SemesterPromotionResultResponse)
+async def execute_semester_promotion(
+    payload: SemesterPromotionRequest,
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> SemesterPromotionResultResponse:
+    """Atomically execute odd-semester class promotion, graduation, and semester activation."""
+    return await preview_or_execute_promotion(db, payload, execute=True, actor=admin_user)
+
+
+@router.post("/admin/students/import-csv", response_model=StudentCsvImportResponse)
+async def import_students_from_csv(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(default=False),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> StudentCsvImportResponse:
+    """Validate (dry_run=true) or bulk-import new students and parents from a CSV file."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_CSV_IMPORT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Ukuran file CSV maksimal 2 MB.",
+            )
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+    return await import_students_csv(db, raw_bytes, dry_run=dry_run)

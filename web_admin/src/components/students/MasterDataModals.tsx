@@ -1156,6 +1156,9 @@ export function ClassFormModal({
   onGoToTeachers,
 }: ClassModalProps) {
   const [name, setName] = useState(editing?.name ?? "");
+  const [gradeLevel, setGradeLevel] = useState<string>(
+    editing?.grade_level != null ? String(editing.grade_level) : ""
+  );
   const [homeroomTeacherId, setHomeroomTeacherId] = useState(
     editing?.homeroom_teacher_id ?? ""
   );
@@ -1171,17 +1174,20 @@ export function ClassFormModal({
     }
 
     const teacherValue = homeroomTeacherId.trim() || null;
+    const parsedGrade = gradeLevel ? Number(gradeLevel) : null;
     setSubmitting(true);
     try {
       if (editing) {
         await updateClass(editing.id, {
           name: name.trim(),
+          grade_level: parsedGrade,
           homeroom_teacher_id: teacherValue,
         });
         onSaved(`Data kelas "${name.trim()}" berhasil diperbarui.`);
       } else {
         await createClass({
           name: name.trim(),
+          grade_level: parsedGrade,
           homeroom_teacher_id: teacherValue,
         });
         onSaved(`Kelas "${name.trim()}" berhasil ditambahkan.`);
@@ -1231,6 +1237,26 @@ export function ClassFormModal({
             placeholder="Contoh: XI IPA 1"
             className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="class-grade-level"
+            className="block text-xs font-semibold text-[#0F172A]"
+          >
+            Tingkat Kelas (Opsional — untuk Kenaikan Kelas)
+          </label>
+          <select
+            id="class-grade-level"
+            value={gradeLevel}
+            onChange={(e) => setGradeLevel(e.target.value)}
+            className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20"
+          >
+            <option value="">-- Belum Ditentukan --</option>
+            <option value="1">Tingkat 1 (Kelas 1 / VII / X)</option>
+            <option value="2">Tingkat 2 (Kelas 2 / VIII / XI)</option>
+            <option value="3">Tingkat 3 (Kelas 3 / IX / XII — Tingkat Akhir)</option>
+          </select>
         </div>
 
         <div className="space-y-1.5">
