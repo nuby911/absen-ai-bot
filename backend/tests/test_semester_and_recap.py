@@ -522,7 +522,7 @@ async def test_teacher_semester_recap_inval_az_sort_and_semicolon_csv(
     assert by_name["zaki"]["statuses"] == ["-", "H"]
     assert by_name["zaki"]["attendance_rate"] == 50.0
 
-    # Export Excel ';' CSV with UTF-8 BOM
+    # Export Excel ';' CSV with sep=;, school header block, 3 column groups, total row & legend
     csv_resp = await client.get(
         "/api/v1/teacher/recap/semester.csv",
         headers=teacher_headers,
@@ -531,11 +531,21 @@ async def test_teacher_semester_recap_inval_az_sort_and_semicolon_csv(
     assert csv_resp.status_code == 200
     assert csv_resp.headers["content-type"].startswith("text/csv")
     raw_bytes = csv_resp.content
-    assert raw_bytes.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM
-    lines = raw_bytes.decode("utf-8-sig").strip().splitlines()
-    assert lines[0] == (
+    assert raw_bytes.startswith(b"sep=;\r\n")
+    lines = raw_bytes.decode("utf-8").splitlines()
+    assert lines[0] == "sep=;"
+    assert lines[1] == "REKAPITULASI KEHADIRAN SISWA 1 SEMESTER"
+    assert lines[2] == "Semester;2026/2027 Ganjil;Periode;01/07/2026 s/d 31/12/2026"
+    assert lines[3] == "Kelas;Kelas 1A;Mata Pelajaran;Matematika"
+    assert lines[4] == "Guru Pengampu;Budi Santoso;Total Pertemuan;2"
+    assert lines[6] == (
+        "IDENTITAS PESERTA;;;;DAFTAR PERTEMUAN / TANGGAL;;REKAPITULASI KEHADIRAN;;;;;;"
+    )
+    assert lines[7] == (
         "No;NIS;Nama Siswa;Kelas;03/08/2026;10/08/2026;"
         "Total Pertemuan;Hadir (H);Telat (T);Izin (I);Sakit (S);Alfa (A);Kehadiran (%)"
     )
-    assert lines[1] == "1;001;Andi;Kelas 1A;H;H;2;2;0;0;0;0;100.0%"
-    assert lines[4] == "4;004;zaki;Kelas 1A;-;H;2;1;0;0;0;0;50.0%"
+    assert lines[8] == "1;001;Andi;Kelas 1A;H;H;2;2;0;0;0;0;100.0%"
+    assert lines[11] == "4;004;zaki;Kelas 1A;-;H;2;1;0;0;0;0;50.0%"
+    assert lines[12] == ";;TOTAL / RATA-RATA KELAS;;;;2;3;1;1;1;1;50.0%"
+    assert lines[14].startswith("Keterangan Kode;H = Hadir;")

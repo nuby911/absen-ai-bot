@@ -348,14 +348,55 @@ async def build_semester_recap(
 
 
 def render_semester_recap_csv(recap: SemesterRecapResponse) -> tuple[str, str]:
-    """Render Excel-friendly UTF-8 BOM ';' CSV with 3 column groups (Identitas, Pertemuan, Rekap)."""
+    """Render Indonesian school-standard Excel CSV (sep=;) with 3 column groups."""
     output = io.StringIO()
-    writer = csv.writer(output, delimiter=";", lineterminator="\n")
+    # Baris 1 'sep=;' (tanpa BOM di depan) membuat Microsoft Excel di Windows
+    # otomatis memisahkan kolom ';' saat klik ganda, baik regional Indonesia maupun US.
+    output.write("sep=;\r\n")
+    writer = csv.writer(output, delimiter=";", lineterminator="\r\n")
 
-    # 3 logical column groups:
-    # 1) Identitas Peserta: No, NIS, Nama Siswa, Kelas
-    # 2) Daftar Pertemuan / Tanggal: DD/MM/YYYY ...
-    # 3) Rekapitulasi Kehadiran: Total Pertemuan, Hadir (H), Telat (T), Izin (I), Sakit (S), Alfa (A), Kehadiran (%)
+    period_label = (
+        f"{recap.start_date.strftime('%d/%m/%Y')} s/d {recap.end_date.strftime('%d/%m/%Y')}"
+    )
+    meeting_count = len(recap.meetings)
+
+    # Blok 1: Kop / Identitas Daftar Hadir 1 Semester
+    writer.writerow(["REKAPITULASI KEHADIRAN SISWA 1 SEMESTER"])
+    writer.writerow(
+        [
+            "Semester",
+            _sanitize_csv_cell(recap.semester_name),
+            "Periode",
+            period_label,
+        ]
+    )
+    writer.writerow(
+        [
+            "Kelas",
+            _sanitize_csv_cell(recap.class_name),
+            "Mata Pelajaran",
+            _sanitize_csv_cell(recap.subject_name),
+        ]
+    )
+    writer.writerow(
+        [
+            "Guru Pengampu",
+            _sanitize_csv_cell(recap.teacher_name or "-"),
+            "Total Pertemuan",
+            meeting_count,
+        ]
+    )
+    writer.writerow([])
+
+    # Blok 2: Baris Pengelompokan 3 Grup Kolom Utama
+    group_row: list[str] = ["IDENTITAS PESERTA", "", "", ""]
+    if meeting_count > 0:
+        group_row.append("DAFTAR PERTEMUAN / TANGGAL")
+        group_row.extend([""] * (meeting_count - 1))
+    group_row.extend(["REKAPITULASI KEHADIRAN", "", "", "", "", "", ""])
+    writer.writerow(group_row)
+
+    # Blok 3: Header Kolom Tabel
     header = [
         "No",
         "NIS",
@@ -372,7 +413,22 @@ def render_semester_recap_csv(recap: SemesterRecapResponse) -> tuple[str, str]:
     ]
     writer.writerow([_sanitize_csv_cell(col) for col in header])
 
+    # Blok 4: Baris Data Siswa (sudah terurut A-Z)
+    sum_present = 0
+    sum_late = 0
+    sum_permit = 0
+    sum_sick = 0
+    sum_absent = 0
+    sum_rate = 0.0
+
     for row in recap.rows:
+        sum_present += row.present_count
+        sum_late += row.late_count
+        sum_permit += row.permit_count
+        sum_sick += row.sick_count
+        sum_absent += row.absent_count
+        sum_rate += row.attendance_rate
+
         cells = [
             row.no,
             row.nis,
@@ -389,10 +445,41 @@ def render_semester_recap_csv(recap: SemesterRecapResponse) -> tuple[str, str]:
         ]
         writer.writerow([_sanitize_csv_cell(c) for c in cells])
 
+    # Blok 5: Baris Ringkasan Total & Rata-Rata Kelas
+    avg_rate = round(sum_rate / len(recap.rows), 1) if recap.rows else 0.0
+    total_row: list[object] = [
+        "",
+        "",
+        "TOTAL / RATA-RATA KELAS",
+        "",
+        *[""] * meeting_count,
+        meeting_count,
+        sum_present,
+        sum_late,
+        sum_permit,
+        sum_sick,
+        sum_absent,
+        f"{avg_rate:.1f}%",
+    ]
+    writer.writerow(total_row)
+
+    # Blok 6: Keterangan Kode Standar
+    writer.writerow([])
+    writer.writerow(
+        [
+            "Keterangan Kode",
+            "H = Hadir",
+            "T = Terlambat",
+            "I = Izin",
+            "S = Sakit",
+            "A = Alfa",
+            "- = Belum Tercatat",
+        ]
+    )
+
     filename = (
         f"rekap-{_safe_slug(recap.class_name)}-"
         f"{_safe_slug(recap.subject_name)}-"
         f"{_safe_slug(recap.semester_name)}.csv"
     )
-    csv_with_bom = "\ufeff" + output.getvalue()
-    return filename, csv_with_bom
+    return filename, output.getvalue()

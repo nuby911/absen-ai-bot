@@ -436,6 +436,8 @@ async def import_students_csv(
         ) from exc
 
     lines = [ln for ln in text.splitlines() if ln.strip()]
+    if lines and lines[0].strip().lower().startswith("sep="):
+        lines = lines[1:]
     if len(lines) < 2:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

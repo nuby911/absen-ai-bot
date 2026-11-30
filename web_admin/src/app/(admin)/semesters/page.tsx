@@ -395,9 +395,10 @@ export default function SemestersPage() {
 
   function handleDownloadTemplateCsv() {
     const template =
-      "\ufeffnis;nama_siswa;kelas;nama_ortu;no_wa_ortu\n" +
-      "26001;Alya Putri;Kelas 1A;Ibu Rina;081234567890\n" +
-      "26002;Bagas Pratama;Kelas 1A;Bapak Hendra;081398765432\n";
+      "sep=;\r\n" +
+      "nis;nama_siswa;kelas;nama_ortu;no_wa_ortu\r\n" +
+      "26001;Alya Putri;Kelas 1A;Ibu Rina;081234567890\r\n" +
+      "26002;Bagas Pratama;Kelas 1A;Bapak Hendra;081398765432\r\n";
     const blob = new Blob([template], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
