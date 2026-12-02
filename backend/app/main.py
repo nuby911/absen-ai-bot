@@ -26,12 +26,14 @@ from app.routers.attendance import router as attendance_router
 from app.routers.auth import router as auth_router
 from app.routers.leaves import router as leaves_router
 from app.routers.webhook import router as webhook_router
+from app.services.face_index import FaceIndexCache
 from app.services.school_rules import (
     auto_close_expired_sessions,
     get_school_rules,
     run_daily_end_of_day_notifications,
     wib_now,
 )
+from app.services.wa_queue import WhatsAppNotificationQueue
 from app.security import (
     LOGIN_LOCKOUT_SECONDS,
     LOGIN_MAX_FAILURES,
@@ -61,14 +63,28 @@ def create_app(
             )
 
         if get_db not in fastapi_app.dependency_overrides:
-            engine, session_factory = create_engine_and_session(cfg.database_url)
+            engine, session_factory = create_engine_and_session(
+                cfg.database_url,
+                pool_size=cfg.db_pool_size,
+                max_overflow=cfg.db_max_overflow,
+                pool_timeout=cfg.db_pool_timeout_seconds,
+                pool_recycle=cfg.db_pool_recycle_seconds,
+            )
             fastapi_app.state.engine = engine
             fastapi_app.state.session_factory = session_factory
 
             async def _scheduler_loop() -> None:
+                is_pg = engine.dialect.name == "postgresql"
                 while True:
                     try:
                         async with session_factory() as db:
+                            if is_pg:
+                                got_lock = await db.scalar(
+                                    text("SELECT pg_try_advisory_xact_lock(73420192)")
+                                )
+                                if not got_lock:
+                                    await asyncio.sleep(60)
+                                    continue
                             await auto_close_expired_sessions(db)
                             rules = await get_school_rules(db)
                             if wib_now().time() >= rules.reconcile_time:
@@ -84,20 +100,36 @@ def create_app(
             scheduler_task: asyncio.Task[None] | None = None
             try:
                 async with engine.begin() as conn:
+                    if conn.dialect.name == "postgresql":
+                        await conn.execute(text("SELECT pg_advisory_xact_lock(73420191)"))
                     await conn.run_sync(Base.metadata.create_all)
                     await conn.run_sync(sync_schema_columns)
-                scheduler_task = asyncio.create_task(_scheduler_loop())
+                fastapi_app.state.wa_queue.start(
+                    session_factory, fastapi_app.state.whatsapp_provider
+                )
+                if cfg.enable_background_scheduler:
+                    scheduler_task = asyncio.create_task(_scheduler_loop())
                 yield
             finally:
                 if scheduler_task is not None:
                     scheduler_task.cancel()
                     with suppress(asyncio.CancelledError):
                         await scheduler_task
+                await fastapi_app.state.wa_queue.stop()
+                aclose = getattr(fastapi_app.state.whatsapp_provider, "aclose", None)
+                if callable(aclose):
+                    await aclose()
                 await engine.dispose()
                 fastapi_app.state.engine = None
                 fastapi_app.state.session_factory = None
         else:
-            yield
+            try:
+                yield
+            finally:
+                await fastapi_app.state.wa_queue.stop()
+                aclose = getattr(fastapi_app.state.whatsapp_provider, "aclose", None)
+                if callable(aclose):
+                    await aclose()
 
     app = FastAPI(
         title="Smart School Attendance API",
@@ -122,11 +154,15 @@ def create_app(
     app.state.face_engine = (
         face_engine if face_engine is not None else create_face_engine(cfg)
     )
+    app.state.face_index_cache = FaceIndexCache(
+        ttl_seconds=cfg.face_index_cache_ttl_seconds
+    )
     app.state.whatsapp_provider = (
         whatsapp_provider
         if whatsapp_provider is not None
         else create_whatsapp_provider(cfg)
     )
+    app.state.wa_queue = WhatsAppNotificationQueue(maxsize=cfg.wa_queue_maxsize)
     app.state.llm_provider = (
         llm_provider if llm_provider is not None else create_llm_provider(cfg)
     )

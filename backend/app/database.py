@@ -75,6 +75,11 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
 
 def create_engine_and_session(
     database_url: str,
+    *,
+    pool_size: int = 10,
+    max_overflow: int = 10,
+    pool_timeout: int = 30,
+    pool_recycle: int = 1800,
 ) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     """Create an async SQLAlchemy engine and session factory for SQLite or PostgreSQL."""
     if database_url.startswith("sqlite"):
@@ -85,7 +90,15 @@ def create_engine_and_session(
         engine = create_async_engine(database_url, **engine_kwargs)
         event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
     else:
-        engine = create_async_engine(database_url, echo=False, pool_pre_ping=True)
+        engine = create_async_engine(
+            database_url,
+            echo=False,
+            pool_pre_ping=True,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            pool_timeout=pool_timeout,
+            pool_recycle=pool_recycle,
+        )
 
     session_factory = async_sessionmaker(
         engine,
@@ -113,7 +126,11 @@ def get_default_session_factory() -> async_sessionmaker[AsyncSession]:
     if _default_session_factory is None:
         settings = get_settings()
         _default_engine, _default_session_factory = create_engine_and_session(
-            settings.database_url
+            settings.database_url,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_timeout=settings.db_pool_timeout_seconds,
+            pool_recycle=settings.db_pool_recycle_seconds,
         )
     return _default_session_factory
 
@@ -133,7 +150,13 @@ async def get_db(request: Request) -> AsyncGenerator[AsyncSession, None]:
     if session_factory is None:
         settings = getattr(request.app.state, "settings", None)
         if settings is not None:
-            engine, session_factory = create_engine_and_session(settings.database_url)
+            engine, session_factory = create_engine_and_session(
+                settings.database_url,
+                pool_size=settings.db_pool_size,
+                max_overflow=settings.db_max_overflow,
+                pool_timeout=settings.db_pool_timeout_seconds,
+                pool_recycle=settings.db_pool_recycle_seconds,
+            )
             request.app.state.engine = engine
             request.app.state.session_factory = session_factory
         else:

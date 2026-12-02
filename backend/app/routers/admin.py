@@ -101,6 +101,11 @@ from app.security import (
     require_staff,
 )
 from app.services.chatbot import ChatbotOrchestrator
+from app.services.face_index import (
+    FaceIndexCache,
+    bump_face_index_version,
+    get_face_index_cache,
+)
 from app.services.school_rules import (
     get_school_rules,
     record_audit_log,
@@ -930,6 +935,7 @@ async def update_student(
     payload: StudentUpdate,
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
 ) -> StudentResponse:
     """Update student profile, class assignment, active flag, or inline parent link/contact."""
     student = await _get_or_404(db, Student, student_id, "Siswa tidak ditemukan.")
@@ -985,6 +991,12 @@ async def update_student(
     if "is_active" in payload.model_fields_set and payload.is_active is not None:
         student.is_active = payload.is_active
 
+    if (
+        ("class_id" in payload.model_fields_set and payload.class_id is not None)
+        or ("is_active" in payload.model_fields_set and payload.is_active is not None)
+    ):
+        await bump_face_index_version(db, face_index)
+
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -999,6 +1011,7 @@ async def delete_student(
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
 ) -> Response:
     """Delete a student without attendance/leave history and remove stored face files."""
     student = await _get_or_404(db, Student, student_id, "Siswa tidak ditemukan.")
@@ -1020,6 +1033,7 @@ async def delete_student(
             .values(actual_student_id=None)
         )
         await db.delete(student)
+        await bump_face_index_version(db, face_index)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -1193,6 +1207,7 @@ async def register_student_face(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     face_engine: FaceEngine = Depends(get_face_engine),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
 ) -> FaceEmbeddingResponse:
     """Validate and register one face sample (up to 5 active samples per student)."""
     student = await _get_or_404(db, Student, student_id, "Siswa tidak ditemukan.")
@@ -1272,6 +1287,7 @@ async def register_student_face(
         quality_score=float(result.quality_score),
     )
     db.add(embedding_row)
+    await bump_face_index_version(db, face_index)
     try:
         await db.commit()
     except Exception:
@@ -1294,6 +1310,7 @@ async def delete_student_face(
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
 ) -> Response:
     """Delete a registered face sample from the database and disk."""
     student = await _get_or_404(db, Student, student_id, "Siswa tidak ditemukan.")
@@ -1311,6 +1328,7 @@ async def delete_student_face(
 
     image_path = face.image_path
     await db.delete(face)
+    await bump_face_index_version(db, face_index)
     await db.commit()
     _delete_upload_file_if_exists(settings.upload_dir, image_path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -2478,9 +2496,13 @@ async def execute_semester_promotion(
     payload: SemesterPromotionRequest,
     admin_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
 ) -> SemesterPromotionResultResponse:
     """Atomically execute odd-semester class promotion, graduation, and semester activation."""
-    return await preview_or_execute_promotion(db, payload, execute=True, actor=admin_user)
+    result = await preview_or_execute_promotion(db, payload, execute=True, actor=admin_user)
+    await bump_face_index_version(db, face_index)
+    await db.commit()
+    return result
 
 
 @router.post("/admin/students/import-csv", response_model=StudentCsvImportResponse)

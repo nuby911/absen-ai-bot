@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "sqlite+aiosqlite:///./smart_school.db"
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_timeout_seconds: int = 30
+    db_pool_recycle_seconds: int = 1800
+    enable_background_scheduler: bool = True
+
     jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 480
@@ -29,12 +35,20 @@ class Settings(BaseSettings):
     face_similarity_threshold: float = 0.55
     face_engine_mode: str = "auto"
     insightface_home: str = ""
+    face_index_cache_ttl_seconds: float = 30.0
 
     whatsapp_provider_mode: str = "mock"
     waha_base_url: str = "http://localhost:3000"
     waha_api_key: str = ""
     waha_session: str = "default"
     waha_webhook_secret: str = ""
+    wa_delivery_mode: str = "auto"
+    wa_min_delay_seconds: float = 1.5
+    wa_jitter_seconds: float = 1.0
+    wa_max_per_minute: int = 25
+    wa_max_retries: int = 2
+    wa_retry_base_delay_seconds: float = 2.0
+    wa_queue_maxsize: int = 5000
 
     llm_provider_mode: str = "fallback"
     gemini_api_key: str = ""

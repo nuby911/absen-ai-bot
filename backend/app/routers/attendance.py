@@ -70,6 +70,7 @@ from app.security import (
     require_teacher,
     verify_secret_async,
 )
+from app.services.face_index import FaceIndexCache, get_face_index_cache
 from app.services.school_rules import (
     auto_close_expired_sessions,
     compute_week_date_for_day,
@@ -82,6 +83,11 @@ from app.services.semester_recap import (
     build_semester_recap,
     list_teacher_recap_courses,
     render_semester_recap_csv,
+)
+from app.services.wa_queue import (
+    AttendanceWaJob,
+    WhatsAppNotificationQueue,
+    get_wa_queue,
 )
 
 logger = logging.getLogger(__name__)
@@ -519,6 +525,20 @@ async def _query_session_summaries(
     return summaries
 
 
+def _should_use_async_wa_queue(
+    settings: Settings,
+    wa_queue: WhatsAppNotificationQueue | None,
+) -> bool:
+    if wa_queue is None or not wa_queue.is_running:
+        return False
+    mode = settings.wa_delivery_mode.strip().lower()
+    if mode == "async":
+        return True
+    if mode == "sync":
+        return False
+    return settings.whatsapp_provider_mode.strip().lower() == "waha"
+
+
 async def _dispatch_attendance_wa(
     db: AsyncSession,
     whatsapp_provider: WhatsAppProvider,
@@ -574,45 +594,53 @@ async def _dispatch_attendance_wa(
     return sent, resolved_wa_status, resolved_wa_notified_at
 
 
+async def _fetch_matched_student_meta(
+    db: AsyncSession,
+    student_id: str,
+    class_id: str | None,
+) -> tuple[Student, SchoolClass, Parent] | None:
+    stmt = (
+        select(Student, SchoolClass, Parent)
+        .join(SchoolClass, Student.class_id == SchoolClass.id)
+        .join(Parent, Student.parent_id == Parent.id)
+        .where(Student.id == student_id, Student.is_active.is_(True))
+    )
+    if class_id is not None:
+        stmt = stmt.where(Student.class_id == class_id)
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        return None
+    return row[0], row[1], row[2]
+
+
 async def _match_best_student(
     db: AsyncSession,
     query_embedding: list[float],
     class_id: str | None,
+    face_index: FaceIndexCache | None = None,
 ) -> tuple[Student | None, SchoolClass | None, Parent | None, float, int]:
-    stmt = (
-        select(FaceEmbedding, Student, SchoolClass, Parent)
-        .join(Student, FaceEmbedding.student_id == Student.id)
-        .join(SchoolClass, Student.class_id == SchoolClass.id)
-        .join(Parent, Student.parent_id == Parent.id)
-        .where(Student.is_active.is_(True))
+    cache = face_index if face_index is not None else FaceIndexCache(ttl_seconds=0.0)
+    best_student_id, top_score, valid_candidates = await cache.match_best(
+        db, query_embedding, class_id
     )
-    if class_id is not None:
-        stmt = stmt.where(Student.class_id == class_id)
-
-    candidates = (await db.execute(stmt)).all()
-    if not candidates:
-        return None, None, None, 0.0, 0
-
-    best_student: Student | None = None
-    best_class: SchoolClass | None = None
-    best_parent: Parent | None = None
-    top_score = -1.0
-    valid_candidates = 0
-
-    for face_row, student, school_class, parent in candidates:
-        if len(face_row.embedding) != len(query_embedding):
-            continue
-        valid_candidates += 1
-        score = cosine_similarity(query_embedding, face_row.embedding)
-        if score > top_score:
-            top_score = score
-            best_student = student
-            best_class = school_class
-            best_parent = parent
-
-    if best_student is None:
+    if best_student_id is None:
         return None, None, None, 0.0, valid_candidates
-    return best_student, best_class, best_parent, max(0.0, top_score), valid_candidates
+
+    matched = await _fetch_matched_student_meta(db, best_student_id, class_id)
+    if matched is None:
+        # Student was deactivated or moved classes since snapshot build; rebuild once and retry.
+        cache.invalidate()
+        best_student_id, top_score, valid_candidates = await cache.match_best(
+            db, query_embedding, class_id
+        )
+        if best_student_id is None:
+            return None, None, None, 0.0, valid_candidates
+        matched = await _fetch_matched_student_meta(db, best_student_id, class_id)
+        if matched is None:
+            return None, None, None, 0.0, valid_candidates
+
+    best_student, best_class, best_parent = matched
+    return best_student, best_class, best_parent, top_score, valid_candidates
 
 
 # ---------------------------------------------------------------------------
@@ -1245,7 +1273,9 @@ async def scan_kiosk_face(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     face_engine: FaceEngine = Depends(get_face_engine),
+    face_index: FaceIndexCache = Depends(get_face_index_cache),
     whatsapp_provider: WhatsAppProvider = Depends(get_whatsapp_provider),
+    wa_queue: WhatsAppNotificationQueue | None = Depends(get_wa_queue),
 ) -> AttendanceScanResponse:
     """Process a kiosk face scan, record attendance, log telemetry, and notify parent WA."""
     session_row, _, _, subject_name = await _get_session_with_meta(db, session_id)
@@ -1312,7 +1342,7 @@ async def scan_kiosk_face(
     late_tolerance_minutes_val = session_row.late_tolerance_minutes
 
     best_student, best_class, best_parent, top_score, candidate_count = await _match_best_student(
-        db, extraction.embedding, session_row.class_id
+        db, extraction.embedding, session_row.class_id, face_index=face_index
     )
     latency_ms = max(0, int(round((time_perf.perf_counter() - started_at) * 1000)))
     rounded_score = round(float(top_score), 4)
@@ -1510,15 +1540,36 @@ async def scan_kiosk_face(
     attendance_scanned_at = attendance.scanned_at
 
     session_label = _build_session_label(session_type_val, subject_name)
-    _, wa_status_val, _ = await _dispatch_attendance_wa(
-        db=db,
-        whatsapp_provider=whatsapp_provider,
-        attendance=attendance,
-        student_name=best_student_name,
-        class_name=best_class_name,
-        parent_phone_wa=best_parent_phone_wa,
-        session_label=session_label,
-    )
+    enqueued_async = False
+    if _should_use_async_wa_queue(settings, wa_queue):
+        assert wa_queue is not None
+        message_text = build_attendance_wa_message(
+            student_name=best_student_name,
+            class_name=best_class_name,
+            status=attendance_status_val,
+            scanned_at_str=_format_wib_timestamp(attendance_scanned_at),
+            session_label=session_label,
+        )
+        enqueued_async = wa_queue.enqueue(
+            AttendanceWaJob(
+                attendance_id=attendance_id_val,
+                phone_wa=best_parent_phone_wa,
+                message_text=message_text,
+            )
+        )
+
+    if enqueued_async:
+        wa_status_val = "pending"
+    else:
+        _, wa_status_val, _ = await _dispatch_attendance_wa(
+            db=db,
+            whatsapp_provider=whatsapp_provider,
+            attendance=attendance,
+            student_name=best_student_name,
+            class_name=best_class_name,
+            parent_phone_wa=best_parent_phone_wa,
+            session_label=session_label,
+        )
 
     status_label = ATTENDANCE_STATUS_LABELS_ID.get(attendance_status_val, attendance_status_val)
     return AttendanceScanResponse(
@@ -1548,7 +1599,9 @@ async def create_manual_attendance(
     payload: ManualAttendanceRequest,
     current_user: User = Depends(require_teacher),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     whatsapp_provider: WhatsAppProvider = Depends(get_whatsapp_provider),
+    wa_queue: WhatsAppNotificationQueue | None = Depends(get_wa_queue),
     pin_limiter: AttemptRateLimiter = Depends(get_pin_rate_limiter),
 ) -> ManualAttendanceResponse:
     """Record or update manual teacher attendance (no PIN required on subject sessions)."""
@@ -1718,15 +1771,36 @@ async def create_manual_attendance(
 
     if should_notify_wa:
         session_label = _build_session_label(session_type_val, subject_name)
-        _, attendance_wa_status, attendance_wa_notified_at = await _dispatch_attendance_wa(
-            db=db,
-            whatsapp_provider=whatsapp_provider,
-            attendance=attendance,
-            student_name=student_name_val,
-            class_name=class_name_val,
-            parent_phone_wa=parent_phone_wa_val,
-            session_label=session_label,
-        )
+        enqueued_async = False
+        if _should_use_async_wa_queue(settings, wa_queue):
+            assert wa_queue is not None
+            message_text = build_attendance_wa_message(
+                student_name=student_name_val,
+                class_name=class_name_val,
+                status=attendance_status_val,
+                scanned_at_str=_format_wib_timestamp(attendance_scanned_at),
+                session_label=session_label,
+            )
+            enqueued_async = wa_queue.enqueue(
+                AttendanceWaJob(
+                    attendance_id=attendance_id_val,
+                    phone_wa=parent_phone_wa_val,
+                    message_text=message_text,
+                )
+            )
+        if enqueued_async:
+            attendance_wa_status = "pending"
+            attendance_wa_notified_at = None
+        else:
+            _, attendance_wa_status, attendance_wa_notified_at = await _dispatch_attendance_wa(
+                db=db,
+                whatsapp_provider=whatsapp_provider,
+                attendance=attendance,
+                student_name=student_name_val,
+                class_name=class_name_val,
+                parent_phone_wa=parent_phone_wa_val,
+                session_label=session_label,
+            )
 
     response_msg = (
         f"Presensi hadir untuk {student_name_val} berhasil disimpan (tanpa notifikasi WA)."

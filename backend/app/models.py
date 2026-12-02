@@ -39,7 +39,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     nip: Mapped[str | None] = mapped_column(String(50), unique=True, nullable=True, index=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     kiosk_pin_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
@@ -112,7 +112,7 @@ class Student(Base):
     parent_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("parents.id"), nullable=False, index=True
     )
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     enrollment_status: Mapped[str] = mapped_column(
         String(20), default="active", nullable=False
     )
