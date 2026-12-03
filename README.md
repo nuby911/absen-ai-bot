@@ -26,8 +26,8 @@ Pencatatan kehadiran di sekolah umumnya masih menggunakan lembar tanda tangan ma
 
 | Aktor | Platform | Fitur Utama |
 | :--- | :--- | :--- |
-| **Admin Sekolah** | **Web Dashboard** (`web_admin/` — Next.js) | • CRUD Data Master (Siswa, Orang Tua/No. WA, Kelas, Jadwal)<br>• Registrasi **3–5 sampel foto wajah** per siswa (via Webcam langsung atau Upload file) dengan validasi otomatis tepat 1 wajah jelas<br>• Pengaturan *Cosine Similarity Threshold* (`0.30–0.85`)<br>• Dashboard **Evaluasi Ilmiah** (Confusion Matrix TP/FP/FN/TN, Accuracy, FAR, FRR, Log Chatbot & Latency)<br>• Rekap kehadiran harian per kelas & **Ekspor CSV** |
-| **Guru / Petugas Piket** | **Mobile App** (`mobile_guru/` — Flutter) | • Login akun Guru (Email/NIP) & pengaturan **PIN Kiosk** (4–6 digit)<br>• Beranda KPI harian & daftar sesi kelas/gerbang<br>• **Mode Kiosk Hands-Free** (layar gelap penuh, deteksi wajah + kedipan mata *on-device* via Google ML Kit, overlay konfirmasi + status WA terkirim, auto-reset 2,5 detik)<br>• Proteksi keluar Kiosk terkunci PIN (`PopScope(canPop: false)`) & **Input Manual Darurat (PIN)**<br>• Tab **Verifikasi Izin & Sakit** dari WhatsApp (Setujui/Tolak -> otomatis sinkron ke absensi & kabari WA orang tua) |
+| **Admin Sekolah** | **Web Dashboard** (`web_admin/` — Next.js) | • CRUD Data Master (Siswa, Orang Tua/No. WA, Kelas, Jadwal) dengan pengurutan A–Z<br>• Registrasi **3–5 sampel foto wajah** per siswa (via Webcam langsung atau Upload file) dengan validasi otomatis tepat 1 wajah jelas<br>• Pengaturan *Cosine Similarity Threshold* (`0.30–0.85`), **Aturan Jadwal Sekolah** (hari libur, jadwal *inval*/pengganti), **Persetujuan Buka Kunci Sesi** (`/unlock-requests`), dan **Promosi / Maintenance Semester** (`/semesters`)<br>• Dashboard **Evaluasi Ilmiah** (Confusion Matrix TP/FP/FN/TN, Accuracy, FAR, FRR, Log Chatbot & Latency)<br>• Rekap kehadiran harian & **Ekspor Matriks CSV 1 Semester** (`sep=;`, blok header sekolah, 3 grup kolom, total & legenda) |
+| **Guru / Petugas Piket** | **Mobile App** (`mobile_guru/` — Flutter) | • Login akun Guru (Email/NIP) & pengaturan **PIN Kiosk** (4–6 digit)<br>• Beranda KPI harian, daftar sesi kelas/gerbang & layar **Rekap Kehadiran** (`RecapScreen`)<br>• **Mode Kiosk Hands-Free** (layar gelap penuh, deteksi wajah + kedipan mata *on-device* via Google ML Kit, checkmark *Hadir* senyap/silent, overlay konfirmasi + status WA terkirim, auto-reset 2,5 detik)<br>• Proteksi keluar Kiosk terkunci PIN (`PopScope(canPop: false)`) & **Input Manual Darurat (PIN)**<br>• Tab **Verifikasi Izin & Sakit** *scoped* dari WhatsApp (Setujui/Tolak -> otomatis sinkron ke absensi & kabari WA orang tua) |
 | **Siswa** | **Tanpa Aplikasi** (Hadir di Kiosk) | • Cukup menghadap kamera Kiosk Guru dan berkedip sekali saat jam masuk/pulang atau pergantian mata pelajaran |
 | **Orang Tua / Wali Murid** | **WhatsApp AI Chatbot** (WAHA / Cloud API) | • Menerima notifikasi kehadiran anak secara otomatis begitu anak selesai scan<br>• Tanya jawab bahasa alami (*"Hari ini anak saya sudah absen?"*, *"Rekap bulan ini berapa persen?"*, *"Jadwal pelajaran hari Selasa?"*)<br>• Pengajuan izin/sakit via chat WA + lampiran foto surat dokter -> otomatis dapat balasan hasil verifikasi Guru |
 
@@ -53,12 +53,12 @@ flowchart TB
 
     subgraph Backend["Backend Core (Python FastAPI)"]
         B1["Auth JWT + Kiosk PIN + RBAC"]
-        B2["Face Engine (InsightFace ONNX 512-d / Cosine Similarity)"]
+        B2["Face Engine (InsightFace ONNX 512-d + NumPy Index Cache)"]
         B3["Chatbot Orchestrator (Gemini Function Calling + Keyword Fallback)"]
-        B4["Notification Worker (Auto WA + Retry)"]
+        B4["Paced WA Queue (Rate-Limit, Jitter & Retry)"]
     end
 
-    DB[("PostgreSQL 16\n(12 Tabel Relasional +\nFace Embeddings + Log Evaluasi)")]
+    DB[("PostgreSQL 16\n(19 Tabel Relasional +\nFace Embeddings + Log Evaluasi)")]
     WA["WhatsApp Gateway\n(WAHA Docker / Cloud API)"]
     Parent["WhatsApp Orang Tua / Wali Murid"]
 
@@ -84,7 +84,7 @@ flowchart TB
 | **AI Chatbot & WhatsApp** | Google Gemini API (*Function Calling* + `RuleBased` & *Keyword Fallback* menu `1`–`4`), WAHA (*WhatsApp HTTP API* Docker) |
 | **Web Dashboard Admin** | Next.js 16 (App Router), React, TypeScript, Tailwind CSS v4 |
 | **Mobile App Guru & Kiosk** | Flutter 3 (Dart), `camera`, `google_mlkit_face_detection`, `dio`, `flutter_secure_storage`, `audioplayers`, `intl` |
-| **Infrastruktur** | Docker & Docker Compose (`postgres`, `waha`, `backend`) |
+| **Infrastruktur** | Docker & Docker Compose (`postgres`, `waha`, `backend`, `web_admin`) |
 
 ---
 
@@ -97,39 +97,48 @@ absen-ai-bot/
 │   │   ├── main.py              # Entrypoint FastAPI, lifespan DB init, static /uploads
 │   │   ├── config.py            # Environment settings (pydantic-settings)
 │   │   ├── database.py          # Async SQLAlchemy engine & session factory
-│   │   ├── models.py            # 12 tabel ORM (master, biometrik, absensi, izin, log evaluasi)
+│   │   ├── models.py            # 19 tabel ORM (master, biometrik, absensi, izin, aturan sekolah, semester, audit & evaluasi)
 │   │   ├── schemas.py           # Kontrak request/response Pydantic v2
 │   │   ├── security.py          # JWT, PBKDF2-HMAC-SHA256 password/PIN, normalisasi nomor WA
 │   │   ├── providers/           # FaceEngine (InsightFace/Deterministic), WhatsApp (WAHA/Mock), LLM (Gemini/RuleBased)
-│   │   ├── services/chatbot.py  # ChatbotOrchestrator (4 tool terisolasi parent_id + keyword fallback)
+│   │   ├── services/            # chatbot, face_index (NumPy cache), school_rules, semester_maintenance, semester_recap, wa_queue
 │   │   ├── routers/             # auth, admin, attendance, leaves, webhook
 │   │   └── seed.py              # Seeder data demo idempoten
-│   ├── tests/                   # 62 automated tests (Pytest)
+│   ├── tests/                   # 81 automated tests (11 berkas Pytest)
 │   ├── Dockerfile               # Multi-stage Docker build (uv + non-root user)
 │   └── pyproject.toml           # Dependensi Python & optional group [ml]
 ├── web_admin/                   # Web Dashboard Admin (Next.js App Router + TypeScript)
+│   ├── Dockerfile               # Container image Web Admin
 │   └── src/
 │       ├── lib/                 # Typed API client & formatter WIB/WA
-│       ├── components/          # Sidebar, AdminShell, Modal Master Data, WebcamCapture, Label Evaluasi
-│       └── app/                 # /login, /, /students, /faces, /evaluation
+│       ├── components/          # Sidebar (ringkas), AdminShell, Modal Master Data, WebcamCapture, Evaluasi
+│       └── app/                 # /login, /, /students, /faces, /school-rules, /semesters, /unlock-requests, /evaluation
 ├── mobile_guru/                 # Mobile App Guru & Kiosk (Flutter)
 │   ├── lib/
 │   │   ├── core/                # AppTheme, AppColors, ApiClient, Formatters
 │   │   ├── models/              # Typed Dart models sesuai skema backend
 │   │   ├── services/            # BlinkLivenessDetector (state machine kedipan + cooldown 2.5d)
-│   │   ├── widgets/             # KioskPinSheet (keypad numerik PIN 4-6 digit)
-│   │   └── screens/             # Login, Home, SessionDetail, KioskScanner, LeaveVerification
-│   └── test/                    # 40 unit & widget tests Flutter
-├── docker-compose.yml           # Orkestrasi PostgreSQL 16 + WAHA + FastAPI Backend
-└── .env.example                 # Template variabel lingkungan
+│   │   ├── widgets/             # KioskPinSheet, KioskPinSetupDialog, ManualAttendanceDialog
+│   │   └── screens/             # Login, Home, SessionDetail, KioskScanner, LeaveVerification, Recap
+│   └── test/                    # 46 unit & widget tests (5 berkas Flutter test)
+├── docs/                        # Spesifikasi desain & rencana hardening produksi
+├── PRODUCTION_CHECKLIST.pdf     # Daftar periksa kesiapan produksi
+├── docker-compose.yml           # Orkestrasi PostgreSQL 16 + WAHA + FastAPI Backend + Web Admin
+└── .env.example                 # Template variabel lingkungan (termasuk tuning pool DB & WA queue)
 ```
 
 ---
 
 ## Ringkasan Database & Endpoint API Utama
 
-### 12 Tabel Database (`backend/app/models.py`)
-`users`, `classes`, `parents`, `students`, `schedules`, `face_embeddings`, `attendance_sessions`, `attendances` (`UNIQUE(session_id, student_id)`), `leave_requests`, `face_recognition_logs`, `chatbot_logs`, dan `system_settings`.
+### 19 Tabel Database (`backend/app/models.py`)
+`users`, `classes`, `parents`, `students`, `schedules`, `face_embeddings`, `attendance_sessions`, `attendances` (`UNIQUE(session_id, student_id)`), `leave_requests`, `face_recognition_logs`, `chatbot_logs`, `system_settings`, `school_holidays`, `schedule_substitutions`, `session_unlock_requests`, `session_audit_logs`, `daily_parent_alert_logs`, `academic_semesters`, dan `student_enrollment_histories`.
+
+### Optimasi Skala & Produksi (`.env.example`)
+- **NumPy Face Index Cache (`face_index.py`):** Menyimpan matriks embedding di RAM dengan TTL (`FACE_INDEX_CACHE_TTL_SECONDS`, default `30` detik) untuk mempercepat pencocokan wajah.
+- **PostgreSQL Multi-Worker Pool Tuning:** Konfigurasi `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT_SECONDS`, `DB_POOL_RECYCLE_SECONDS`, `UVICORN_WORKERS`, dan `ENABLE_BACKGROUND_SCHEDULER`.
+- **Anti-Ban Paced WhatsApp Queue (`wa_queue.py`):** Antrean pengiriman asinkron dengan jeda minimal (`WA_MIN_DELAY_SECONDS`), *jitter* (`WA_JITTER_SECONDS`), batas pesan per menit (`WA_MAX_PER_MINUTE`), dan *retry backoff*. Notifikasi WA status *Hadir* pada sesi mata pelajaran dilewati otomatis untuk mencegah spam ke orang tua.
+- **Daftar Periksa Produksi:** Lihat [PRODUCTION_CHECKLIST.pdf](./PRODUCTION_CHECKLIST.pdf).
 
 ### Endpoint API Inti (`/api/v1`)
 Dokumentasi interaktif Swagger tersedia otomatis di `http://localhost:8000/docs` saat backend berjalan.
@@ -161,12 +170,13 @@ cp .env.example .env
 
 ### 2. Jalankan Backend
 
-#### Opsi A — Menggunakan Docker Compose (PostgreSQL 16 + WAHA + FastAPI)
+#### Opsi A — Menggunakan Docker Compose (PostgreSQL 16 + WAHA + FastAPI + Web Admin)
 ```bash
 docker compose up --build -d
 ```
 Layanan yang aktif:
 - **Backend FastAPI & Swagger Docs:** `http://localhost:8000` / `http://localhost:8000/docs`
+- **Web Dashboard Admin:** `http://localhost:3001`
 - **PostgreSQL 16:** `localhost:5432` (`smart_school_attendance`)
 - **WAHA WhatsApp Gateway:** `http://localhost:3000`
 
@@ -276,7 +286,7 @@ Secara default aplikasi berjalan dalam mode aman tanpa API key (`WHATSAPP_PROVID
 ## Menjalankan Pengujian Otomatis
 
 ```bash
-# 1. Backend (62 unit & integration tests, zero warnings)
+# 1. Backend (81 unit & integration tests di 11 berkas)
 cd backend
 uv run pytest -v -W error
 
@@ -284,7 +294,7 @@ uv run pytest -v -W error
 cd web_admin
 npx tsc --noEmit && npm run lint && npm run build
 
-# 3. Mobile Guru (40 unit & widget tests + static analyzer)
+# 3. Mobile Guru (46 unit & widget tests di 5 berkas + static analyzer)
 cd mobile_guru
 flutter analyze && flutter test
 ```
