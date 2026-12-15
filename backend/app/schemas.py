@@ -761,10 +761,12 @@ _IGNORED_WAHA_MESSAGE_TYPES = frozenset(
 
 
 class WahaMessagePayload(BaseModel):
-    """Nested WAHA webhook message payload (`{from, body, mediaUrl?, fromMe?, type?, _data?}`)."""
+    """Nested WAHA webhook message payload (`{id?, timestamp?, from, body, mediaUrl?, fromMe?, type?, _data?}`)."""
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
+    id: str | None = None
+    timestamp: int | float | None = None
     from_: str | None = Field(default=None, alias="from")
     body: str | None = ""
     media_url: str | None = Field(default=None, alias="mediaUrl")
@@ -772,6 +774,36 @@ class WahaMessagePayload(BaseModel):
     from_me: bool = Field(default=False, alias="fromMe")
     type: str | None = None
     raw_data: dict[str, Any] | None = Field(default=None, alias="_data")
+
+    def resolve_timestamp_seconds(self) -> float | None:
+        """Resolve message creation timestamp in Unix seconds from WAHA payload or `_data`."""
+        candidates: list[Any] = [self.timestamp]
+        if isinstance(self.raw_data, dict):
+            candidates.append(self.raw_data.get("messageTimestamp"))
+            candidates.append(self.raw_data.get("timestamp"))
+
+        for raw in candidates:
+            if raw is None or isinstance(raw, bool):
+                continue
+            val: float | None = None
+            if isinstance(raw, (int, float)):
+                val = float(raw)
+            elif isinstance(raw, str):
+                stripped = raw.strip()
+                if stripped:
+                    try:
+                        val = float(stripped)
+                    except ValueError:
+                        val = None
+            elif isinstance(raw, dict):
+                low = raw.get("low")
+                if isinstance(low, (int, float)) and not isinstance(low, bool):
+                    val = float(low)
+            if val is not None and val > 0:
+                if val > 1e11:
+                    val /= 1000.0
+                return val
+        return None
 
     def resolve_phone_jid(self) -> str:
         """Resolve real phone JID when WhatsApp multi-device sends an `@lid` address."""

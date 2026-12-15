@@ -191,7 +191,7 @@ async def test_unknown_phone_rejected_politely_and_logged(
     db_session: AsyncSession,
     mock_wa: MockWhatsAppProvider,
 ) -> None:
-    """Unregistered phone receives a polite Indonesian rejection and is logged."""
+    """Unregistered phone is silently ignored by default (no outbound WA spam, no log noise)."""
     res = await client.post(
         "/api/v1/webhook/whatsapp",
         json={
@@ -201,25 +201,18 @@ async def test_unknown_phone_rejected_politely_and_logged(
     )
     assert res.status_code == 200
     body = res.json()
-    assert body["wa_sent"] is True
+    assert body["ignored"] is True
+    assert body["wa_sent"] is False
     assert body["is_fallback"] is False
     assert body["tool_called"] is None
-    assert "belum terdaftar" in body["reply_text"].lower()
+    assert body["detected_intent"] == "unregistered_parent"
+    assert body["reply_text"] == ""
     assert body["latency_ms"] >= 0
 
-    assert len(mock_wa.sent) == 1
-    assert mock_wa.sent[0].phone_wa == "6281299998888"
-    assert mock_wa.sent[0].text == body["reply_text"]
+    assert len(mock_wa.sent) == 0
 
     logs = (await db_session.scalars(select(ChatbotLog))).all()
-    assert len(logs) == 1
-    log = logs[0]
-    assert log.parent_id is None
-    assert log.phone_wa == "6281299998888"
-    assert log.user_message == "Apakah anak saya hadir hari ini?"
-    assert log.bot_response == body["reply_text"]
-    assert log.is_fallback is False
-    assert log.tool_called is None
+    assert len(logs) == 0
 
 
 @pytest.mark.asyncio
@@ -1370,3 +1363,142 @@ async def test_waha_lid_sender_resolved_from_remote_jid_alt(
     assert body["wa_sent"] is True
     assert "Rubby" in body["reply_text"]
     assert mock_wa.sent[-1].phone_wa == "6281279001234"
+
+
+@pytest.mark.asyncio
+async def test_waha_stale_messages_and_duplicates_are_ignored(
+    db_session: AsyncSession,
+    seeded_teacher: User,
+    test_settings: Settings,
+    mock_wa: MockWhatsAppProvider,
+) -> None:
+    """Stale synced WAHA messages (>2 min) and duplicate message IDs must never trigger WA replies."""
+    import time
+    from app.providers.llm import RuleBasedLLMProvider
+
+    await _seed_two_families(db_session, seeded_teacher)
+
+    app = _build_test_app_client(
+        db_session=db_session,
+        test_settings=test_settings,
+        mock_wa=mock_wa,
+        llm_provider=RuleBasedLLMProvider(),
+    )
+
+    now_sec = int(time.time())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Stale message (5 minutes old, seconds) from REGISTERED parent -> ignored_stale
+        stale_sec = await client.post(
+            "/api/v1/webhook/whatsapp",
+            json={
+                "event": "message",
+                "payload": {
+                    "id": "waha-stale-1",
+                    "timestamp": now_sec - 300,
+                    "from": "6281279001234@c.us",
+                    "fromMe": False,
+                    "body": "Apakah anak saya sudah hadir hari ini?",
+                },
+            },
+        )
+        assert stale_sec.status_code == 200
+        assert stale_sec.json()["ignored"] is True
+        assert stale_sec.json()["detected_intent"] == "ignored_stale"
+        assert stale_sec.json()["wa_sent"] is False
+
+        # 2. Stale message in milliseconds -> ignored_stale
+        stale_ms = await client.post(
+            "/api/v1/webhook/whatsapp",
+            json={
+                "event": "message",
+                "payload": {
+                    "id": "waha-stale-2",
+                    "timestamp": (now_sec - 600) * 1000,
+                    "from": "6281279001234@c.us",
+                    "fromMe": False,
+                    "body": "Halo",
+                },
+            },
+        )
+        assert stale_ms.status_code == 200
+        assert stale_ms.json()["ignored"] is True
+        assert stale_ms.json()["detected_intent"] == "ignored_stale"
+
+        # 3. Stale message via _data.messageTimestamp fallback -> ignored_stale
+        stale_raw = await client.post(
+            "/api/v1/webhook/whatsapp",
+            json={
+                "event": "message",
+                "payload": {
+                    "id": "waha-stale-3",
+                    "from": "6281279001234@c.us",
+                    "fromMe": False,
+                    "body": "Pesan lama dari sync",
+                    "_data": {"messageTimestamp": {"low": now_sec - 400}},
+                },
+            },
+        )
+        assert stale_raw.status_code == 200
+        assert stale_raw.json()["ignored"] is True
+        assert stale_raw.json()["detected_intent"] == "ignored_stale"
+        assert len(mock_wa.sent) == 0
+
+        # 4. Fresh message with unique ID -> processed normally
+        fresh_payload = {
+            "event": "message",
+            "payload": {
+                "id": "waha-fresh-unique-999",
+                "timestamp": now_sec,
+                "from": "6281279001234@c.us",
+                "fromMe": False,
+                "body": "Apakah anak saya sudah hadir hari ini?",
+            },
+        }
+        fresh = await client.post("/api/v1/webhook/whatsapp", json=fresh_payload)
+        assert fresh.status_code == 200
+        assert fresh.json()["ignored"] is False
+        assert fresh.json()["wa_sent"] is True
+        assert len(mock_wa.sent) == 1
+
+        # 5. Exact duplicate WAHA message ID -> ignored_duplicate
+        dup = await client.post("/api/v1/webhook/whatsapp", json=fresh_payload)
+        assert dup.status_code == 200
+        assert dup.json()["ignored"] is True
+        assert dup.json()["detected_intent"] == "ignored_duplicate"
+        assert dup.json()["wa_sent"] is False
+        assert len(mock_wa.sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_opt_in_reply_unregistered_parent(
+    db_session: AsyncSession,
+    test_settings: Settings,
+    mock_wa: MockWhatsAppProvider,
+) -> None:
+    """When wa_reply_unregistered=True is explicitly configured, unregistered senders get rejection."""
+    from app.providers.llm import RuleBasedLLMProvider
+
+    opt_in_settings = test_settings.model_copy(update={"wa_reply_unregistered": True})
+    app = _build_test_app_client(
+        db_session=db_session,
+        test_settings=opt_in_settings,
+        mock_wa=mock_wa,
+        llm_provider=RuleBasedLLMProvider(),
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/v1/webhook/whatsapp",
+            json={
+                "phone_wa": "0812-9999-8888",
+                "message_text": "Halo sekolah",
+            },
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ignored"] is False
+    assert body["wa_sent"] is True
+    assert "belum terdaftar" in body["reply_text"].lower()
+    assert len(mock_wa.sent) == 1

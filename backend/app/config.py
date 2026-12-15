@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     wa_max_retries: int = 2
     wa_retry_base_delay_seconds: float = 2.0
     wa_queue_maxsize: int = 5000
+    wa_webhook_max_age_seconds: int = 120
+    wa_reply_unregistered: bool = False
 
     llm_provider_mode: str = "fallback"
     gemini_api_key: str = ""

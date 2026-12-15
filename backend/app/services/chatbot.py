@@ -686,6 +686,7 @@ class ChatbotOrchestrator:
         media_url: str | None = None,
         *,
         send_wa: bool = True,
+        reply_unregistered: bool = False,
     ) -> WhatsAppWebhookResponse:
         """Normalize sender phone, execute parent-isolated chatbot flow, log, and reply WA."""
         started_at = time_perf.perf_counter()
@@ -703,6 +704,22 @@ class ChatbotOrchestrator:
         parent = await db.scalar(select(Parent).where(Parent.phone_wa == normalized_phone))
         if parent is None:
             latency_ms = max(0, int(round((time_perf.perf_counter() - started_at) * 1000)))
+            if not reply_unregistered:
+                logger.info(
+                    "Mengabaikan pesan dari nomor belum terdaftar: %s",
+                    normalized_phone,
+                )
+                return WhatsAppWebhookResponse(
+                    reply_text="",
+                    is_in_domain=True,
+                    is_fallback=False,
+                    tool_called=None,
+                    detected_intent="unregistered_parent",
+                    latency_ms=latency_ms,
+                    wa_sent=False,
+                    ignored=True,
+                )
+
             logged_msg = cleaned_message or "[Lampiran media tanpa keterangan]"
             db.add(
                 ChatbotLog(
