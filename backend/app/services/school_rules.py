@@ -231,7 +231,10 @@ async def save_school_rules(
     merged_start = payload.gate_in_start_time or current.gate_in_start_time
     merged_end = payload.gate_in_end_time or current.gate_in_end_time
     if merged_end <= merged_start:
-        raise ValueError("Jam tutup gerbang harus lebih lambat dari jam buka gerbang.")
+        raise ValueError(
+            f"Jam tutup gerbang ({merged_end} WIB) harus lebih lambat "
+            f"dari jam buka gerbang ({merged_start} WIB)."
+        )
 
     await db.commit()
     return await get_school_rules(db)

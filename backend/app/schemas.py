@@ -1132,7 +1132,10 @@ class SchoolRulesSettingsUpdateRequest(BaseModel):
             and self.gate_in_end_time is not None
             and self.gate_in_end_time <= self.gate_in_start_time
         ):
-            raise ValueError("Jam tutup gerbang harus lebih lambat dari jam buka gerbang.")
+            raise ValueError(
+                f"Jam tutup gerbang ({self.gate_in_end_time} WIB) harus lebih lambat "
+                f"dari jam buka gerbang ({self.gate_in_start_time} WIB)."
+            )
         return self
 
 

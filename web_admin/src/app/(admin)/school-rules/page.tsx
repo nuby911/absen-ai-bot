@@ -45,6 +45,79 @@ import {
 
 type TabKey = "rules" | "holidays" | "substitutions";
 
+const HOURS_24 = Array.from({ length: 24 }, (_, i) =>
+  String(i).padStart(2, "0")
+);
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) =>
+  String(i).padStart(2, "0")
+);
+
+function parseHhMm(value: string): [string, string] {
+  const match = /^(\d{2}):(\d{2})/.exec(value.trim());
+  if (!match) return ["00", "00"];
+  const hh = Number.parseInt(match[1], 10);
+  const mm = Number.parseInt(match[2], 10);
+  const safeH = Number.isFinite(hh) && hh >= 0 && hh <= 23 ? match[1] : "00";
+  const safeM = Number.isFinite(mm) && mm >= 0 && mm <= 59 ? match[2] : "00";
+  return [safeH, safeM];
+}
+
+function Time24Select({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const [hour, minute] = parseHhMm(value);
+  return (
+    <div>
+      <label
+        htmlFor={`${id}-hour`}
+        className="mb-1.5 block text-xs font-semibold text-slate-700"
+      >
+        {label}
+      </label>
+      <div className="flex items-center gap-2">
+        <select
+          id={`${id}-hour`}
+          aria-label={`${label} (Jam)`}
+          value={hour}
+          onChange={(e) => onChange(`${e.target.value}:${minute}`)}
+          className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+        >
+          {HOURS_24.map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+        <span className="font-mono text-sm font-bold text-slate-400">:</span>
+        <select
+          id={`${id}-minute`}
+          aria-label={`${label} (Menit)`}
+          value={minute}
+          onChange={(e) => onChange(`${hour}:${e.target.value}`)}
+          className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm font-semibold text-slate-900 focus:border-blue-500 focus:outline-none"
+        >
+          {MINUTES_60.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+        <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-600">
+          WIB
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function isoWeekdayFromDateStr(isoDate: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
   const parsed = new Date(`${isoDate}T00:00:00Z`);
@@ -199,6 +272,13 @@ export default function SchoolRulesPage() {
       return;
     }
 
+    if (gateEndTime <= gateStartTime) {
+      setError(
+        `Jam tutup gerbang (${gateEndTime} WIB) harus lebih lambat dari jam buka gerbang (${gateStartTime} WIB).`
+      );
+      return;
+    }
+
     setSavingRules(true);
     try {
       const updated = await updateSchoolRules({
@@ -213,6 +293,9 @@ export default function SchoolRulesPage() {
         daily_reconcile_time: reconcileTime,
       });
       setActiveDays(updated.school_active_days);
+      setGateStartTime(updated.gate_in_start_time);
+      setGateEndTime(updated.gate_in_end_time);
+      setReconcileTime(updated.daily_reconcile_time);
       setThresholdsInput(updated.alfa_warning_thresholds.join(", "));
       setSuccessMsg("Aturan operasional sekolah dan peringatan alfa berhasil disimpan.");
     } catch (err) {
@@ -472,30 +555,18 @@ export default function SchoolRulesPage() {
               </div>
 
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Jam Buka Gerbang Masuk (WIB)
-                  </label>
-                  <input
-                    type="time"
-                    value={gateStartTime}
-                    onChange={(e) => setGateStartTime(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Jam Tutup Otomatis Gerbang (WIB)
-                  </label>
-                  <input
-                    type="time"
-                    value={gateEndTime}
-                    onChange={(e) => setGateEndTime(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                    required
-                  />
-                </div>
+                <Time24Select
+                  id="gate-start"
+                  label="Jam Buka Gerbang Masuk (Format 24 Jam)"
+                  value={gateStartTime}
+                  onChange={setGateStartTime}
+                />
+                <Time24Select
+                  id="gate-end"
+                  label="Jam Tutup Otomatis Gerbang (Format 24 Jam)"
+                  value={gateEndTime}
+                  onChange={setGateEndTime}
+                />
               </div>
 
               <div className="mt-4 space-y-3 rounded-xl border border-slate-100 bg-slate-50/70 p-4">
@@ -587,18 +658,12 @@ export default function SchoolRulesPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    Jam Evaluasi & Notifikasi Akhir Hari (WIB)
-                  </label>
-                  <input
-                    type="time"
-                    value={reconcileTime}
-                    onChange={(e) => setReconcileTime(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
-                    required
-                  />
-                </div>
+                <Time24Select
+                  id="reconcile-time"
+                  label="Jam Evaluasi & Notifikasi Akhir Hari (Format 24 Jam)"
+                  value={reconcileTime}
+                  onChange={setReconcileTime}
+                />
               </div>
             </div>
 
